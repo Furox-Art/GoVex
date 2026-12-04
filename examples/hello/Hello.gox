@@ -119,9 +119,11 @@ export component HelloApp() {
                     <button type="submit">Envoyer</button>
                 </form>
                 <ul>
-                    for _, m := range messages {
-                        <li>{m}</li>
-                    }
+                    @go(
+                        for _, m := range messages {
+                            <li>{m}</li>
+                        }
+                    )
                 </ul>
             </section>
         </main>

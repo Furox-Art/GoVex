@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/newoxanamerym/GoX/internal/modfile"
+	"github.com/newoxanamerym/GoX/internal/parser"
 	"github.com/newoxanamerym/GoX/internal/vex"
 )
 
@@ -26,22 +28,36 @@ type BuildStats struct {
 
 // Builder performs incremental Vex transpilation and Go compilation for a GoX project.
 type Builder struct {
-	ProjectDir string
-	GenDir     string
-	hashes     map[string]string
+	ProjectDir    string
+	WorkDir       string // Hidden `.gox/` workspace directory
+	GenDir        string // Where Vex writes generated `*_gox.go` files
+	HasCustomMain bool   // True if the user provides their own root `main.go`
+	hashes        map[string]string
 }
 
 // NewBuilder creates a Builder rooted at projectDir.
-// Generated Go files are written to `<projectDir>/gen` so standard Go packages can import them cleanly.
+// If the project has no root `main.go`, all generated files live strictly inside `.gox/`
+// (`.gox/gen/`, `.gox/main.go`, `.gox/go.mod`) so the project root stays completely clean.
 func NewBuilder(projectDir string) (*Builder, error) {
 	abs, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, err
 	}
+	workDir := filepath.Join(abs, ".gox")
+	_, mainErr := os.Stat(filepath.Join(abs, "main.go"))
+	hasCustomMain := mainErr == nil
+
+	genDir := filepath.Join(workDir, "gen")
+	if hasCustomMain {
+		genDir = filepath.Join(abs, "gen")
+	}
+
 	return &Builder{
-		ProjectDir: abs,
-		GenDir:     filepath.Join(abs, "gen"),
-		hashes:     make(map[string]string),
+		ProjectDir:    abs,
+		WorkDir:       workDir,
+		GenDir:        genDir,
+		HasCustomMain: hasCustomMain,
+		hashes:        make(map[string]string),
 	}, nil
 }
 
@@ -59,7 +75,7 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 			}
 			return nil
 		}
-		if !strings.HasSuffix(d.Name(), ".gox") || d.Name() == modfile.FileName {
+		if !strings.HasSuffix(d.Name(), ".gox") || modfile.IsModFile(d.Name()) {
 			return nil
 		}
 
@@ -99,6 +115,14 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 	stats.GoxSkipped = skipped
 	stats.VexTime = vexDur
 
+	buildDir := b.ProjectDir
+	if !b.HasCustomMain {
+		if err := b.ensureAutoMain(); err != nil {
+			return stats, err
+		}
+		buildDir = b.WorkDir
+	}
+
 	if !filepath.IsAbs(outputBin) {
 		outputBin = filepath.Join(b.ProjectDir, outputBin)
 	}
@@ -116,7 +140,7 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 
 	goStart := time.Now()
 	cmd := exec.Command("go", args...)
-	cmd.Dir = b.ProjectDir
+	cmd.Dir = buildDir
 	out, err := cmd.CombinedOutput()
 	stats.GoBuildTime = time.Since(goStart)
 	stats.OutputPath = outputBin
@@ -124,4 +148,174 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 		return stats, fmt.Errorf("go build failed:\n%s", strings.TrimSpace(string(out)))
 	}
 	return stats, nil
+}
+
+// findRootGox locates the project's entrypoint `.gox` file:
+//  1. `root` alias in `_mod.gox` or `_mods.gox`
+//  2. `core/App.gox`
+//  3. `src/App.gox`
+//  4. `App.gox`
+func (b *Builder) findRootGox() (string, error) {
+	if mf, err := modfile.Load(b.ProjectDir); err == nil {
+		if rootPath, err := mf.Resolve("root"); err == nil {
+			if _, err := os.Stat(rootPath); err == nil {
+				return rootPath, nil
+			}
+		}
+	}
+
+	candidates := []string{
+		filepath.Join(b.ProjectDir, "core", "App.gox"),
+		filepath.Join(b.ProjectDir, "src", "App.gox"),
+		filepath.Join(b.ProjectDir, "App.gox"),
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("no entrypoint found: create core/App.gox or declare `root -> \"...\"` in _mod.gox")
+}
+
+// ensureAutoMain generates `.gox/go.mod` and `.gox/main.go` mounting the root component.
+func (b *Builder) ensureAutoMain() error {
+	rootPath, err := b.findRootGox()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(rootPath)
+	if err != nil {
+		return err
+	}
+	astFile, err := parser.Parse(string(data))
+	if err != nil {
+		return fmt.Errorf("parse root %s: %w", rootPath, err)
+	}
+
+	var rootComp *parser.Component
+	for _, c := range astFile.Components {
+		if c.Exported {
+			rootComp = c
+			break
+		}
+	}
+	if rootComp == nil {
+		return fmt.Errorf("root file %s has no `export component`", rootPath)
+	}
+	if len(rootComp.Params) > 0 {
+		return fmt.Errorf("root component %s() must take no parameters", rootComp.Name)
+	}
+
+	if err := os.MkdirAll(b.WorkDir, 0o755); err != nil {
+		return err
+	}
+
+	goxRepoRoot := detectGoXRepoRoot()
+	goVer := strings.TrimPrefix(runtime.Version(), "go")
+	if goVer == "" {
+		goVer = "1.24"
+	}
+
+	var goModBuf strings.Builder
+	fmt.Fprintf(&goModBuf, "module goxapp\n\ngo %s\n\n", goVer)
+	fmt.Fprintf(&goModBuf, "require github.com/newoxanamerym/GoX v0.0.0-00010101000000-000000000000\n")
+	fmt.Fprintf(&goModBuf, "replace github.com/newoxanamerym/GoX => %s\n", goxRepoRoot)
+
+	// If the user has an optional root `go.mod` (for local Go packages or third-party deps),
+	// inherit its module path, requires, replaces, and go.sum automatically.
+	if userModBytes, err := os.ReadFile(filepath.Join(b.ProjectDir, "go.mod")); err == nil {
+		userModName, extraDirectives := parseUserGoMod(string(userModBytes))
+		if userModName != "" && userModName != "github.com/newoxanamerym/GoX" {
+			fmt.Fprintf(&goModBuf, "\nrequire %s v0.0.0-00010101000000-000000000000\n", userModName)
+			fmt.Fprintf(&goModBuf, "replace %s => %s\n", userModName, b.ProjectDir)
+		}
+		if extraDirectives != "" {
+			goModBuf.WriteString("\n")
+			goModBuf.WriteString(extraDirectives)
+			goModBuf.WriteString("\n")
+		}
+		if sumBytes, err := os.ReadFile(filepath.Join(b.ProjectDir, "go.sum")); err == nil {
+			_ = writeIfChanged(filepath.Join(b.WorkDir, "go.sum"), sumBytes)
+		}
+	}
+
+	goModPath := filepath.Join(b.WorkDir, "go.mod")
+	if err := writeIfChanged(goModPath, []byte(goModBuf.String())); err != nil {
+		return err
+	}
+
+	appTitle := filepath.Base(b.ProjectDir)
+	mainContent := fmt.Sprintf(`// Code generated by GoX. DO NOT EDIT.
+package main
+
+import (
+	"log"
+
+	rootpkg "goxapp/gen/%s"
+	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
+	"github.com/newoxanamerym/GoX/pkg/server"
+)
+
+func main() {
+	app := server.New(%q, func(ctx *goxrt.Context) goxrt.Component {
+		return rootpkg.New%s(ctx)
+	})
+	if err := app.ListenAndServe(":3000"); err != nil {
+		log.Fatal(err)
+	}
+}
+`, astFile.Module, appTitle, rootComp.Name)
+
+	mainPath := filepath.Join(b.WorkDir, "main.go")
+	return writeIfChanged(mainPath, []byte(mainContent))
+}
+
+func detectGoXRepoRoot() string {
+	_, file, _, ok := runtime.Caller(0)
+	if ok {
+		// internal/cli/builder.go -> ../../
+		return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	}
+	cwd, _ := os.Getwd()
+	return cwd
+}
+
+func writeIfChanged(path string, content []byte) error {
+	if existing, err := os.ReadFile(path); err == nil && string(existing) == string(content) {
+		return nil
+	}
+	return os.WriteFile(path, content, 0o644)
+}
+
+// parseUserGoMod extracts the module path and any require/replace directives from a user's root go.mod.
+func parseUserGoMod(src string) (modName string, directives string) {
+	var extra []string
+	inBlock := false
+	for _, rawLine := range strings.Split(src, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		if strings.HasPrefix(line, "module ") {
+			modName = strings.TrimSpace(strings.TrimPrefix(line, "module "))
+			continue
+		}
+		if strings.HasPrefix(line, "go ") || strings.HasPrefix(line, "toolchain ") {
+			continue
+		}
+		if strings.HasPrefix(line, "require") || strings.HasPrefix(line, "replace") {
+			extra = append(extra, rawLine)
+			if strings.HasSuffix(line, "(") {
+				inBlock = true
+			}
+			continue
+		}
+		if inBlock {
+			extra = append(extra, rawLine)
+			if line == ")" {
+				inBlock = false
+			}
+		}
+	}
+	return modName, strings.Join(extra, "\n")
 }

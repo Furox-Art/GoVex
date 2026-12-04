@@ -8,15 +8,23 @@ import (
 	"unicode"
 )
 
-const FileName = "_mod.gox"
+const (
+	FileName    = "_mod.gox"
+	AltFileName = "_mods.gox"
+)
 
-// ModFile represents a parsed _mod.gox configuration file.
+// IsModFile returns true if baseName is `_mod.gox` or `_mods.gox`.
+func IsModFile(baseName string) bool {
+	return baseName == FileName || baseName == AltFileName
+}
+
+// ModFile represents a parsed _mod.gox / _mods.gox configuration file.
 type ModFile struct {
 	RootDir string
 	Aliases map[string]string
 }
 
-// Load reads and parses _mod.gox from the given directory.
+// Load reads and parses _mod.gox (or _mods.gox) from the given directory.
 func Load(dir string) (*ModFile, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
@@ -25,7 +33,12 @@ func Load(dir string) (*ModFile, error) {
 	path := filepath.Join(absDir, FileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("modfile: read %s: %w", path, err)
+		altPath := filepath.Join(absDir, AltFileName)
+		data, err = os.ReadFile(altPath)
+		if err != nil {
+			return nil, fmt.Errorf("modfile: read %s: %w", path, err)
+		}
+		path = altPath
 	}
 	mf, err := Parse(string(data))
 	if err != nil {

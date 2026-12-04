@@ -96,9 +96,12 @@ func RunDev(opts DevOptions) error {
 	<-ctx.Done()
 	fmt.Println("\nShutting down GoX dev...")
 	runner.stopChild()
-	shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	shutCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutCtx)
+	if err := srv.Shutdown(shutCtx); err != nil {
+		_ = srv.Close()
+	}
+	return nil
 }
 
 type devRunner struct {

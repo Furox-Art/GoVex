@@ -53,15 +53,17 @@ export component TaskBoard(projectID int) {
             </form>
 
             <ul>
-                for _, item := range items {
-                    <li class={item.Done ? "done" : ""}>
-                        <span>{item.Title}</span>
-                        <Badge label={item.Status} />
-                        <button onClick={() => onRename(item.ID, item.Title)}>
-                            Renommer
-                        </button>
-                    </li>
-                }
+                @go(
+                    for _, item := range items {
+                        <li class={item.Done ? "done" : ""}>
+                            <span>{item.Title}</span>
+                            <Badge label={item.Status} />
+                            <button onClick={() => onRename(item.ID, item.Title)}>
+                                Renommer
+                            </button>
+                        </li>
+                    }
+                )
             </ul>
 
             <button onClick={@js(window.scrollTo(0, 0))}>

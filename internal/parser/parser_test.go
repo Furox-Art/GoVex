@@ -61,15 +61,17 @@ export component TaskBoard(projectID int) {
             </form>
 
             <ul>
-                for _, item := range items {
-                    <li class={item.Done ? "done" : ""}>
-                        <span>{item.Title}</span>
-                        <Badge label={item.Status} />
-                        <button onClick={() => onRename(item.ID, item.Title)}>
-                            Renommer
-                        </button>
-                    </li>
-                }
+                @go(
+                    for _, item := range items {
+                        <li class={item.Done ? "done" : ""}>
+                            <span>{item.Title}</span>
+                            <Badge label={item.Status} />
+                            <button onClick={() => onRename(item.ID, item.Title)}>
+                                Renommer
+                            </button>
+                        </li>
+                    }
+                )
             </ul>
 
             <button onClick={@js(window.scrollTo(0, 0))}>
@@ -162,13 +164,19 @@ func TestParseTaskBoard(t *testing.T) {
 		t.Fatalf("expected <ul>, got %#v", root.Children[1])
 	}
 	if len(ul.Children) != 1 {
-		t.Fatalf("<ul> children len = %d, want 1 (ForNode)", len(ul.Children))
+		t.Fatalf("<ul> children len = %d, want 1 (GoBlockNode)", len(ul.Children))
 	}
-	forNode, ok := ul.Children[0].(*ForNode)
-	if !ok || forNode.Header != "_, item := range items" {
-		t.Fatalf("expected ForNode '_, item := range items', got %#v", ul.Children[0])
+	goBlock, ok := ul.Children[0].(*GoBlockNode)
+	if !ok {
+		t.Fatalf("expected GoBlockNode, got %#v", ul.Children[0])
 	}
-	if len(forNode.Children) != 1 {
-		t.Fatalf("ForNode children len = %d, want 1 (<li>)", len(forNode.Children))
+	hasLi := false
+	for _, seg := range goBlock.Segments {
+		if seg.Element != nil && seg.Element.Tag == "li" {
+			hasLi = true
+		}
+	}
+	if !hasLi {
+		t.Fatalf("expected <li> element inside @go(...) block, got %+v", goBlock.Segments)
 	}
 }

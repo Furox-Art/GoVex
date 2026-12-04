@@ -348,7 +348,9 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 		if _, err := io.WriteString(w, ">"); err != nil {
 			return err
 		}
+
 		for _, m := range messages {
+
 			if _, err := io.WriteString(w, "<li"); err != nil {
 				return err
 			}
@@ -361,7 +363,9 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 			if _, err := io.WriteString(w, "</li>"); err != nil {
 				return err
 			}
+
 		}
+
 		if _, err := io.WriteString(w, "</ul>"); err != nil {
 			return err
 		}

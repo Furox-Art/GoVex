@@ -1,0 +1,14 @@
+mod App
+
+import("fmt")
+
+
+export component App() {
+    msg := fmt.Sprintf("Hello World, from %s !", "GoX")
+    
+    return (
+        <div class="main">
+            <h1>{msg}</h1>
+        </div>
+    )
+}
