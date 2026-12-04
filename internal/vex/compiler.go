@@ -102,7 +102,8 @@ type compiler struct {
 	evtCounter      int
 	boundFields     map[string]bool
 	resolvedImports []resolvedGoxImport
-	compSymbols     map[string]string // JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+	compSymbols     map[string]string          // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+	nsExports       map[string]map[string]bool // Namespace alias -> set of exported component names (for `<ui.Header />`)
 }
 
 type resolvedGoxImport struct {
@@ -117,6 +118,7 @@ func (c *compiler) compile() ([]byte, error) {
 	}
 
 	c.compSymbols = make(map[string]string)
+	c.nsExports = make(map[string]map[string]bool)
 	if err := c.resolveGoxImports(); err != nil {
 		return nil, err
 	}
@@ -539,11 +541,25 @@ func (c *compiler) emitElement(w *bytes.Buffer, el *parser.ElementNode) error {
 	return nil
 }
 
-// emitChildComponent renders a child GoX component tag like `<Header title="..." />`.
-// If the component was imported via `from "..." use { Header }`, emits a real Go component call;
+// emitChildComponent renders a child GoX component tag like `<Header title="..." />` or `<ui.Header ... />`.
+// If the component was imported via `from "..." use { Header }` or `from "..." use ui`, emits a real Go component call;
 // otherwise falls back to a semantic wrapper `<div data-gox-component="...">`.
 func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) error {
-	if ctor, ok := c.compSymbols[el.Tag]; ok {
+	ctor := ""
+	if mapped, ok := c.compSymbols[el.Tag]; ok {
+		ctor = mapped
+	} else if dotIdx := strings.IndexByte(el.Tag, '.'); dotIdx != -1 {
+		ns := el.Tag[:dotIdx]
+		sym := el.Tag[dotIdx+1:]
+		if exports, ok := c.nsExports[ns]; ok {
+			if !exports[sym] {
+				return fmt.Errorf("vex: component %q is not exported by GoX module %q", sym, ns)
+			}
+			ctor = ns + ".New" + sym
+		}
+	}
+
+	if ctor != "" {
 		var args []string
 		args = append(args, "ctx")
 		for _, attr := range el.Attrs {
@@ -576,7 +592,10 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 	return nil
 }
 
-// resolveGoxImports resolves `from "..." use ...` declarations using ModFile.
+// resolveGoxImports resolves GoX-only `from "..." use ...` declarations using ModFile.
+// Pure Go packages must always be imported with standard Go `import (...)`.
+//   - `from "ui" use { Header, Badge }` (IsNamed=true): imports specific exported components.
+//   - `from "ui" use ui [as alias]`     (IsNamed=false): finds `mod ui` in target dir and exposes its exports under `alias.<Component>`.
 func (c *compiler) resolveGoxImports() error {
 	if c.opts.ModFile == nil || len(c.file.GoxImports) == 0 {
 		return nil
@@ -587,63 +606,107 @@ func (c *compiler) resolveGoxImports() error {
 			return fmt.Errorf("vex resolve %q: %w", imp.From, err)
 		}
 
-		// Inspect target directory to see if it holds .gox components or pure .go packages
-		goxPkg, hasGox := detectGoxDirPackage(targetPath)
-		if hasGox && c.opts.GenModule != "" {
-			pkgAlias := goxPkg
-			importPath := c.opts.GenModule + "/gen/" + goxPkg
-			c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
-				Alias: pkgAlias,
-				Path:  importPath,
-			})
+		modules := scanGoxModules(targetPath)
+		if len(modules) == 0 {
+			return fmt.Errorf("vex: no .gox module found in %q (%s); for pure Go packages use standard `import`", imp.From, targetPath)
+		}
+
+		if c.opts.GenModule == "" {
+			continue
+		}
+
+		if imp.IsNamed {
+			// Named imports: find which GoX module in targetPath exports each requested component
 			for _, item := range imp.Items {
+				foundMod := ""
+				for modName, exports := range modules {
+					if exports[item.Name] {
+						foundMod = modName
+						break
+					}
+				}
+				if foundMod == "" {
+					return fmt.Errorf("vex: exported component %q not found in %q (%s)", item.Name, imp.From, targetPath)
+				}
+				c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+					Alias: foundMod,
+					Path:  c.opts.GenModule + "/gen/" + foundMod,
+				})
 				localName := item.Name
 				if item.Alias != "" {
 					localName = item.Alias
 				}
-				c.compSymbols[localName] = pkgAlias + ".New" + item.Name
+				c.compSymbols[localName] = foundMod + ".New" + item.Name
 			}
 			continue
 		}
 
-		// Pure Go package inside the user's module (e.g. `from "services" use store`)
-		if c.opts.UserModule != "" && c.opts.ProjectDir != "" {
-			if rel, err := filepath.Rel(c.opts.ProjectDir, targetPath); err == nil && !strings.HasPrefix(rel, "..") {
-				importPath := c.opts.UserModule + "/" + filepath.ToSlash(rel)
-				for _, item := range imp.Items {
-					alias := item.Name
-					if item.Alias != "" {
-						alias = item.Alias
-					}
-					c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
-						Alias: alias,
-						Path:  importPath,
-					})
-				}
-			}
+		// Default / module namespace import: `from "ui" use ui [as alias]` -> requires `mod ui`
+		item := imp.Items[0]
+		exports, ok := modules[item.Name]
+		if !ok {
+			return fmt.Errorf("vex: no GoX module `mod %s` found in %q (%s)", item.Name, imp.From, targetPath)
 		}
+		if len(exports) == 0 {
+			return fmt.Errorf("vex: GoX module `mod %s` in %q has no exported components", item.Name, imp.From)
+		}
+		localAlias := item.Name
+		if item.Alias != "" {
+			localAlias = item.Alias
+		}
+		c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+			Alias: localAlias,
+			Path:  c.opts.GenModule + "/gen/" + item.Name,
+		})
+		c.nsExports[localAlias] = exports
 	}
 	return nil
 }
 
-func detectGoxDirPackage(dir string) (string, bool) {
-	entries, err := os.ReadDir(dir)
+// scanGoxModules scans a directory (or single .gox file) and returns map[modName]map[exportedComponentName]true.
+func scanGoxModules(targetPath string) map[string]map[string]bool {
+	result := make(map[string]map[string]bool)
+	addFile := func(filePath string) {
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return
+		}
+		f, err := parser.Parse(string(data))
+		if err != nil || f.Module == "" {
+			return
+		}
+		if result[f.Module] == nil {
+			result[f.Module] = make(map[string]bool)
+		}
+		for _, comp := range f.Components {
+			if comp.Exported {
+				result[f.Module][comp.Name] = true
+			}
+		}
+	}
+
+	info, err := os.Stat(targetPath)
 	if err != nil {
-		return "", false
+		return result
+	}
+	if !info.IsDir() {
+		if strings.HasSuffix(targetPath, ".gox") && !modfile.IsModFile(filepath.Base(targetPath)) {
+			addFile(targetPath)
+		}
+		return result
+	}
+
+	entries, err := os.ReadDir(targetPath)
+	if err != nil {
+		return result
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		if f, err := parser.Parse(string(data)); err == nil && f.Module != "" {
-			return f.Module, true
-		}
+		addFile(filepath.Join(targetPath, e.Name()))
 	}
-	return "", false
+	return result
 }
 
 func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {

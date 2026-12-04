@@ -17,12 +17,13 @@ type StyleBlock struct {
 }
 
 // GoxImport represents:
-//   from "ui" use { Card, Button, Badge }
-//   from "ui/forms" use Input as TextInput
+//   from "ui" use { Card, Button, Badge }  (IsNamed: true)
+//   from "ui" use ui                       (IsNamed: false -> imports `mod ui` namespace)
 type GoxImport struct {
-	From  string
-	Items []ImportItem
-	Line  int
+	From    string
+	IsNamed bool
+	Items   []ImportItem
+	Line    int
 }
 
 // ImportItem is a single imported symbol with an optional alias.

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/newoxanamerym/GoX/internal/modfile"
 )
 
 const taskBoardFixture = `mod tasks
@@ -164,5 +166,66 @@ export component Counter(start int) {
 	fset := token.NewFileSet()
 	if _, err := parser.ParseFile(fset, genPath, genBytes, parser.AllErrors); err != nil {
 		t.Fatalf("generated file has syntax error: %v\n%s", err, string(genBytes))
+	}
+}
+
+func TestFromUseDefaultModuleAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	uiDir := filepath.Join(dir, "core", "components")
+	_ = os.MkdirAll(uiDir, 0o755)
+	_ = os.WriteFile(filepath.Join(uiDir, "Header.gox"), []byte(`mod ui
+export component Header(title string) {
+    return <h1>{title}</h1>
+}
+`), 0o644)
+
+	mf, err := modfile.Parse(`map { ui -> "./core/components/" }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf.RootDir = dir
+
+	opts := DefaultOptions()
+	opts.ModFile = mf
+	opts.GenModule = "__gox_internal__"
+
+	// 1. Valid default module import: `from "ui" use ui` -> `<ui.Header title="Hi" />`
+	validSrc := `mod app
+from "ui" use ui
+export component App() {
+    return (
+        <div><ui.Header title="Hi" /></div>
+    )
+}
+`
+	out, err := CompileSource(validSrc, opts)
+	if err != nil {
+		t.Fatalf("expected valid default module compile, got: %v", err)
+	}
+	code := string(out)
+	if !strings.Contains(code, `ui "__gox_internal__/gen/ui"`) || !strings.Contains(code, `ui.NewHeader(ctx, "Hi").Render(w)`) {
+		t.Fatalf("unexpected generated Go:\n%s", code)
+	}
+
+	// 2. Missing `mod unknown` in "ui" -> error
+	missingModSrc := `mod app
+from "ui" use unknown
+export component App() {
+    return <div></div>
+}
+`
+	if _, err := CompileSource(missingModSrc, opts); err == nil {
+		t.Errorf("expected error for missing GoX module `mod unknown`")
+	}
+
+	// 3. Unexported component `<ui.Secret />` -> error
+	unexportedSrc := `mod app
+from "ui" use ui
+export component App() {
+    return <div><ui.Secret /></div>
+}
+`
+	if _, err := CompileSource(unexportedSrc, opts); err == nil {
+		t.Errorf("expected error for unexported component `<ui.Secret />`")
 	}
 }

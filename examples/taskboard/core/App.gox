@@ -1,15 +1,15 @@
 mod app
 
 from "ui" use { Header, Badge }
-from "services" use store
 
 import (
     "strings"
+    "taskboard/core/services"
     "./styles/app.css"
 )
 
 export component App() {
-    db := store.DefaultStore()
+    db := services.DefaultStore()
 
     state items = db.List()
     state input = ""

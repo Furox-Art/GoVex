@@ -126,7 +126,9 @@ func (p *parser) parseGoxImport() (GoxImport, error) {
 	p.skipWhitespaceAndComments()
 
 	var items []ImportItem
+	isNamed := false
 	if p.consume('{') {
+		isNamed = true
 		for {
 			p.skipWhitespaceAndComments()
 			if p.consume('}') {
@@ -155,9 +157,10 @@ func (p *parser) parseGoxImport() (GoxImport, error) {
 	}
 
 	return GoxImport{
-		From:  fromPath,
-		Items: items,
-		Line:  line,
+		From:    fromPath,
+		IsNamed: isNamed,
+		Items:   items,
+		Line:    line,
 	}, nil
 }
 
@@ -558,7 +561,7 @@ func (p *parser) parseElement() (*ElementNode, error) {
 
 	el := &ElementNode{
 		Tag:         tag,
-		IsComponent: unicode.IsUpper(rune(tag[0])),
+		IsComponent: isComponentTag(tag),
 		Line:        line,
 	}
 
@@ -974,6 +977,17 @@ func isIdentStart(ch byte) bool {
 func isIdentPart(ch byte) bool {
 	r := rune(ch)
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+// isComponentTag returns true for `<Card>` or qualified `<ui.Card>`.
+func isComponentTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	if idx := strings.LastIndexByte(tag, '.'); idx != -1 && idx+1 < len(tag) {
+		return unicode.IsUpper(rune(tag[idx+1]))
+	}
+	return unicode.IsUpper(rune(tag[0]))
 }
 
 func (p *parser) peekIdent() string {

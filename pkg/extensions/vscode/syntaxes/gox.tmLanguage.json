@@ -12,7 +12,7 @@
         { "include": "#style-block" },
         { "include": "#js-bridge" },
         { "include": "#jsx-return-block" },
-        { "include": "#jsx-element" },
+        { "include": "#jsx-inline-in-go" },
         { "include": "#go-braces" },
         { "include": "source.go" }
       ]
@@ -78,12 +78,54 @@
         "1": { "name": "keyword.control.go" },
         "2": { "name": "punctuation.section.parens.begin.gox" }
       },
-      "end": "\\)",
+      "end": "^\\s*\\)",
       "endCaptures": {
         "0": { "name": "punctuation.section.parens.end.gox" }
       },
       "patterns": [
         { "include": "#html-zone" }
+      ]
+    },
+    "jsx-inline-in-go": {
+      "patterns": [
+        {
+          "name": "meta.embedded.html.gox",
+          "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "support.class.component.gox" }
+          },
+          "end": "/>|(</)(\\2)(>)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.html" },
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "support.class.component.gox" },
+            "3": { "name": "punctuation.definition.tag.end.html" }
+          },
+          "patterns": [
+            { "include": "#html-zone" },
+            { "include": "#jsx-attributes" }
+          ]
+        },
+        {
+          "name": "meta.embedded.html.gox",
+          "begin": "(<)([a-z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.tag.html" }
+          },
+          "end": "/>|(</)(\\2)(>)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.html" },
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.tag.html" },
+            "3": { "name": "punctuation.definition.tag.end.html" }
+          },
+          "patterns": [
+            { "include": "#html-zone" },
+            { "include": "#jsx-attributes" }
+          ]
+        }
       ]
     },
     "html-zone": {
@@ -94,20 +136,43 @@
           "end": "-->"
         },
         { "include": "#go-block" },
-        { "include": "#jsx-element" },
+        { "include": "#jsx-close-tag" },
+        { "include": "#jsx-open-tag" },
         { "include": "#jsx-interpolation" }
       ]
     },
-    "jsx-element": {
+    "jsx-close-tag": {
       "patterns": [
         {
-          "name": "meta.tag.component.self-closing.gox",
+          "name": "meta.tag.component.close.gox",
+          "match": "(</)([A-Z][a-zA-Z0-9_.-]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "support.class.component.gox" },
+            "3": { "name": "punctuation.definition.tag.end.html" }
+          }
+        },
+        {
+          "name": "meta.tag.html.close.gox",
+          "match": "(</)([a-z][a-zA-Z0-9_.-]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.tag.html" },
+            "3": { "name": "punctuation.definition.tag.end.html" }
+          }
+        }
+      ]
+    },
+    "jsx-open-tag": {
+      "patterns": [
+        {
+          "name": "meta.tag.component.open.gox",
           "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
           "beginCaptures": {
             "1": { "name": "punctuation.definition.tag.begin.html" },
             "2": { "name": "support.class.component.gox" }
           },
-          "end": "/>",
+          "end": "/?>",
           "endCaptures": {
             "0": { "name": "punctuation.definition.tag.end.html" }
           },
@@ -116,71 +181,17 @@
           ]
         },
         {
-          "name": "meta.tag.html.self-closing.gox",
-          "begin": "(<)([a-z][a-zA-Z0-9_.-]*)(?=[^>]*/>)",
+          "name": "meta.tag.html.open.gox",
+          "begin": "(<)([a-z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
           "beginCaptures": {
             "1": { "name": "punctuation.definition.tag.begin.html" },
             "2": { "name": "entity.name.tag.html" }
           },
-          "end": "/>",
+          "end": "/?>",
           "endCaptures": {
             "0": { "name": "punctuation.definition.tag.end.html" }
           },
           "patterns": [
-            { "include": "#jsx-attributes" }
-          ]
-        },
-        {
-          "name": "meta.tag.component.block.gox",
-          "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s>])",
-          "beginCaptures": {
-            "1": { "name": "punctuation.definition.tag.begin.html" },
-            "2": { "name": "support.class.component.gox" }
-          },
-          "end": "(</)(\\2)(>)",
-          "endCaptures": {
-            "1": { "name": "punctuation.definition.tag.begin.html" },
-            "2": { "name": "support.class.component.gox" },
-            "3": { "name": "punctuation.definition.tag.end.html" }
-          },
-          "patterns": [
-            {
-              "begin": ">",
-              "beginCaptures": {
-                "0": { "name": "punctuation.definition.tag.end.html" }
-              },
-              "end": "(?=</\\2>)",
-              "patterns": [
-                { "include": "#html-zone" }
-              ]
-            },
-            { "include": "#jsx-attributes" }
-          ]
-        },
-        {
-          "name": "meta.tag.html.block.gox",
-          "begin": "(<)([a-z][a-zA-Z0-9_.-]*)(?=[\\s>])",
-          "beginCaptures": {
-            "1": { "name": "punctuation.definition.tag.begin.html" },
-            "2": { "name": "entity.name.tag.html" }
-          },
-          "end": "(</)(\\2)(>)",
-          "endCaptures": {
-            "1": { "name": "punctuation.definition.tag.begin.html" },
-            "2": { "name": "entity.name.tag.html" },
-            "3": { "name": "punctuation.definition.tag.end.html" }
-          },
-          "patterns": [
-            {
-              "begin": ">",
-              "beginCaptures": {
-                "0": { "name": "punctuation.definition.tag.end.html" }
-              },
-              "end": "(?=</\\2>)",
-              "patterns": [
-                { "include": "#html-zone" }
-              ]
-            },
             { "include": "#jsx-attributes" }
           ]
         }
