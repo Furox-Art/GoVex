@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,7 +55,11 @@ func (a *App) ListenAndServe(addr string) error {
 	if envAddr := os.Getenv("GOX_ADDR"); envAddr != "" {
 		addr = envAddr
 	}
-	log.Printf("GoX server listening on http://localhost%s", addr)
+	display := addr
+	if strings.HasPrefix(addr, ":") {
+		display = "localhost" + addr
+	}
+	log.Printf("GoX server listening on http://%s", display)
 	return http.ListenAndServe(addr, a)
 }
 

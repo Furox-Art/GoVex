@@ -28,7 +28,13 @@
       {
         "language": "gox",
         "scopeName": "source.gox",
-        "path": "./syntaxes/gox.tmLanguage.json"
+        "path": "./syntaxes/gox.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.go.gox": "go",
+          "meta.embedded.html.gox": "html",
+          "meta.embedded.js.gox": "javascript",
+          "meta.embedded.css.gox": "css"
+        }
       }
     ]
   },
