@@ -5,6 +5,7 @@ package hello
 import (
 	"fmt"
 	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
+	"github.com/newoxanamerym/GoX/pkg/styles"
 	"io"
 	"strings"
 )
@@ -18,11 +19,23 @@ func (c *HelloAppComponent) Render(w io.Writer) error {
 	return c.render(w)
 }
 
+func (c *HelloAppComponent) Styles() string {
+	return "* { box-sizing: border-box; }\n    body {\n        font-family: system-ui, -apple-system, sans-serif;\n        background: #f6f7fb;\n        color: #18181b;\n        margin: 0;\n        padding: 2rem;\n        transition: background 0.2s, color 0.2s;\n    }\n    body.dark { background: #111827; color: #f9fafb; }\n    .container { max-width: 640px; margin: 0 auto; }\n    .subtitle { opacity: 0.7; margin-top: -0.5rem; margin-bottom: 1.5rem; }\n    .card {\n        background: #fff;\n        border: 1px solid #e5e7eb;\n        border-radius: 12px;\n        padding: 1.25rem;\n        margin-bottom: 1rem;\n        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);\n    }\n    body.dark .card { background: #1f2937; border-color: #374151; }\n    .row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }\n    button {\n        padding: 0.5rem 1rem;\n        border-radius: 8px;\n        border: none;\n        background: #2563eb;\n        color: white;\n        font-weight: 600;\n        cursor: pointer;\n    }\n    button:hover { background: #1d4ed8; }\n    input {\n        flex: 1;\n        padding: 0.5rem 0.75rem;\n        border-radius: 8px;\n        border: 1px solid #d1d5db;\n        font-size: 1rem;\n    }\n    ul { padding-left: 1.25rem; margin-top: 1rem; }\n    li { margin-bottom: 0.35rem; }"
+}
+
 func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 	if ctx == nil {
 		ctx = goxrt.NewContext()
 	}
 	comp := &HelloAppComponent{Ctx: ctx}
+
+	// Style Go typé façon Flutter (via pkg/styles)
+	badgeStyle := styles.Style{
+		FontSize:   styles.Rem(1.5),
+		FontWeight: "700",
+		MinWidth:   styles.Px(40),
+		TextAlign:  "center",
+	}
 
 	count := 0
 	_ = count
@@ -58,8 +71,6 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 			name = strings.TrimSpace(next)
 		}
 	}
-
-	ctx.ExecJS("window.document.title = \"Test\"", nil)
 
 	comp.render = func(w io.Writer) error {
 		__evtSeq := 0
@@ -157,7 +168,7 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 		if _, err := io.WriteString(w, "<span"); err != nil {
 			return err
 		}
-		if err := goxrt.WriteAttr(w, "class", "badge"); err != nil {
+		if err := goxrt.WriteAttr(w, "style", badgeStyle); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(w, ">"); err != nil {

@@ -12,6 +12,11 @@ type Component interface {
 	Render(w io.Writer) error
 }
 
+// StyledComponent is optionally implemented by components declaring @style(...) or .css imports.
+type StyledComponent interface {
+	Styles() string
+}
+
 // JSBridge executes @js(...) expressions on a connected browser client.
 // In Jour 3-4, the WebSocket session implements this interface.
 type JSBridge interface {

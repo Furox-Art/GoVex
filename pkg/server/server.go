@@ -74,6 +74,16 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	css := a.Styles
+	if styled, ok := comp.(goxrt.StyledComponent); ok {
+		if compCSS := styled.Styles(); compCSS != "" {
+			if css != "" {
+				css += "\n"
+			}
+			css += compCSS
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="fr">
@@ -87,7 +97,7 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <div id="gox-root">%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, a.Title, a.Styles, body.String())
+</html>`, a.Title, css, body.String())
 }
 
 // Wire protocol messages

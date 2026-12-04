@@ -20,6 +20,8 @@ type Options struct {
 	PackageName string
 	// Format runs go/format on the generated Go source (default true when using DefaultOptions).
 	Format bool
+	// SourceDir is the directory of the .gox file (used to resolve relative `.css` imports).
+	SourceDir string
 }
 
 // DefaultOptions returns the default Vex compiler options.
@@ -57,6 +59,9 @@ func CompileFile(srcPath, outDir string, opts Options) (string, error) {
 		return "", fmt.Errorf("vex parse %s: %w", srcPath, err)
 	}
 
+	if opts.SourceDir == "" {
+		opts.SourceDir = filepath.Dir(srcPath)
+	}
 	outBytes, err := Compile(astFile, opts)
 	if err != nil {
 		return "", fmt.Errorf("vex compile %s: %w", srcPath, err)
@@ -174,6 +179,12 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	c.buf.WriteString("\treturn c.render(w)\n")
 	c.buf.WriteString("}\n\n")
 
+	if css := c.collectCSS(comp); css != "" {
+		fmt.Fprintf(&c.buf, "func (c *%s) Styles() string {\n", structName)
+		fmt.Fprintf(&c.buf, "\treturn %q\n", css)
+		c.buf.WriteString("}\n\n")
+	}
+
 	// Constructor signature: NewTaskBoard(ctx *goxrt.Context, projectID int) *TaskBoardComponent
 	fmt.Fprintf(&c.buf, "func %s(ctx *goxrt.Context", ctorName)
 	for _, p := range comp.Params {
@@ -243,6 +254,35 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	c.buf.WriteString("\treturn comp\n")
 	c.buf.WriteString("}\n")
 	return nil
+}
+
+func (c *compiler) collectCSS(comp *parser.Component) string {
+	var parts []string
+	// 1. Imported global .css files
+	for _, cssPath := range c.file.CSSImports {
+		full := cssPath
+		if c.opts.SourceDir != "" && !filepath.IsAbs(full) {
+			full = filepath.Join(c.opts.SourceDir, full)
+		}
+		if data, err := os.ReadFile(full); err == nil {
+			if s := strings.TrimSpace(string(data)); s != "" {
+				parts = append(parts, s)
+			}
+		}
+	}
+	// 2. Top-level @style(...) blocks
+	for _, sb := range c.file.Styles {
+		if sb.CSS != "" {
+			parts = append(parts, sb.CSS)
+		}
+	}
+	// 3. Component-level @style(...) blocks
+	for _, sb := range comp.Styles {
+		if sb.CSS != "" {
+			parts = append(parts, sb.CSS)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // splitLogicForStates separates initial server-loading statements (which state initializers may reference)

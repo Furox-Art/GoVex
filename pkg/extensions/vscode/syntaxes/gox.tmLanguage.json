@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#gox-directives" },
+    { "include": "#style-block" },
     { "include": "#js-bridge" },
     { "include": "#jsx-tags" },
     { "include": "#strings" },
@@ -73,6 +74,59 @@
           "name": "keyword.operator.arrow.gox",
           "match": "->|=>"
         }
+      ]
+    },
+    "style-block": {
+      "patterns": [
+        {
+          "name": "meta.embedded.css.gox",
+          "begin": "(@style)\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "entity.name.tag.directive.gox" },
+            "2": { "name": "punctuation.section.parens.begin.gox" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.parens.end.gox" }
+          },
+          "patterns": [
+            { "include": "#css-inner" }
+          ]
+        }
+      ]
+    },
+    "css-inner": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            { "include": "#css-inner" }
+          ]
+        },
+        {
+          "name": "comment.block.css.gox",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "entity.other.attribute-name.class.css.gox",
+          "match": "\\.[a-zA-Z_-][a-zA-Z0-9_-]*"
+        },
+        {
+          "name": "entity.other.attribute-name.id.css.gox",
+          "match": "#[a-zA-Z_-][a-zA-Z0-9_-]*"
+        },
+        {
+          "name": "support.type.property-name.css.gox",
+          "match": "\\b[a-z-]+(?=\\s*:)"
+        },
+        {
+          "name": "constant.other.color.css.gox",
+          "match": "#[0-9a-fA-F]{3,8}\\b"
+        },
+        { "include": "#strings" },
+        { "include": "#numbers" }
       ]
     },
     "js-bridge": {
