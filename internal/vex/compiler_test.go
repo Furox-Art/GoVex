@@ -218,14 +218,108 @@ export component App() {
 		t.Errorf("expected error for missing GoX module `mod unknown`")
 	}
 
-	// 3. Unexported component `<ui.Secret />` -> error
+	// 3. Unexported component `<ui.Secret />` -> E031 error
 	unexportedSrc := `mod app
 from "ui" use ui
 export component App() {
     return <div><ui.Secret /></div>
 }
 `
-	if _, err := CompileSource(unexportedSrc, opts); err == nil {
-		t.Errorf("expected error for unexported component `<ui.Secret />`")
+	if _, err := CompileSource(unexportedSrc, opts); err == nil || !strings.Contains(err.Error(), "E031") {
+		t.Errorf("expected E031 for unexported component `<ui.Secret />`, got: %v", err)
 	}
+}
+
+func TestVexValidationRules(t *testing.T) {
+	dir := t.TempDir()
+	uiDir := filepath.Join(dir, "core", "components")
+	_ = os.MkdirAll(uiDir, 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "core", "styles"), 0o755)
+
+	// Unexported component in uiDir
+	_ = os.WriteFile(filepath.Join(uiDir, "Header.gox"), []byte(`mod ui
+component Header(title string) {
+    return <h1>{title}</h1>
+}
+`), 0o644)
+
+	mf, err := modfile.Parse(`map {
+    root -> "./core/App.gox"
+    ui   -> "./core/components/"
+    css  -> "./core/styles/"
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf.RootDir = dir
+
+	baseOpts := DefaultOptions()
+	baseOpts.ModFile = mf
+	baseOpts.GenModule = "__gox_internal__"
+
+	t.Run("E001 unknown alias with did-you-mean", func(t *testing.T) {
+		src := `mod app
+from "uii" use { Header }
+export component App() { return <div /> }
+`
+		_, err := CompileSource(src, baseOpts)
+		if err == nil || !strings.Contains(err.Error(), "E001") || !strings.Contains(err.Error(), `did you mean "ui"?`) {
+			t.Fatalf("expected E001 with suggestion 'ui', got: %v", err)
+		}
+	})
+
+	t.Run("E002 mod alias used in Go import", func(t *testing.T) {
+		src := `mod app
+import ("ui")
+export component App() { return <div /> }
+`
+		_, err := CompileSource(src, baseOpts)
+		if err == nil || !strings.Contains(err.Error(), "E002") {
+			t.Fatalf("expected E002, got: %v", err)
+		}
+	})
+
+	t.Run("E030 module name mismatch with directory alias", func(t *testing.T) {
+		src := `mod widgets
+export component Badge() { return <span /> }
+`
+		opts := baseOpts
+		opts.SourceFile = filepath.Join(uiDir, "Badge.gox")
+		_, err := CompileSource(src, opts)
+		if err == nil || !strings.Contains(err.Error(), "E030") {
+			t.Fatalf("expected E030, got: %v", err)
+		}
+	})
+
+	t.Run("E031 unexported named component with hint", func(t *testing.T) {
+		src := `mod app
+from "ui" use { Header }
+export component App() { return <Header title="Hi" /> }
+`
+		_, err := CompileSource(src, baseOpts)
+		if err == nil || !strings.Contains(err.Error(), "E031") || !strings.Contains(err.Error(), `add "export"`) {
+			t.Fatalf("expected E031 with export hint, got: %v", err)
+		}
+	})
+
+	t.Run("E032 import cycle", func(t *testing.T) {
+		// Create cycle: root -> ui -> root
+		_ = os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+from "ui" use { Header }
+export component App() { return <div /> }
+`), 0o644)
+		_ = os.WriteFile(filepath.Join(uiDir, "Header.gox"), []byte(`mod ui
+from "root" use { App }
+export component Header() { return <h1 /> }
+`), 0o644)
+
+		src := `mod app
+from "ui" use { Header }
+export component App() { return <div /> }
+`
+		_, err := CompileSource(src, baseOpts)
+		if err == nil || !strings.Contains(err.Error(), "E032") {
+			t.Fatalf("expected E032 import cycle, got: %v", err)
+		}
+	})
 }

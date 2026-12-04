@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/newoxanamerym/GoX/internal/diag"
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
 )
@@ -21,13 +22,15 @@ type Options struct {
 	PackageName string
 	// Format runs go/format on the generated Go source (default true when using DefaultOptions).
 	Format bool
+	// SourceFile is the path of the .gox file being compiled (for diagnostics and E030 checks).
+	SourceFile string
 	// SourceDir is the directory of the .gox file (used to resolve relative `.css` imports).
 	SourceDir string
 	// ModFile is the optional parsed `_mod.gox` / `_mods.gox` for resolving `from "..." use ...`.
 	ModFile *modfile.ModFile
 	// GenModule is the Go module path prefix for generated `.gox` packages (e.g. "__gox_internal__").
 	GenModule string
-	// UserModule is the user's root `go.mod` module path (for resolving Go packages in `from "..." use ...`).
+	// UserModule is the user's root `go.mod` module path (for resolving Go packages).
 	UserModule string
 	// ProjectDir is the root directory of the GoX project.
 	ProjectDir string
@@ -68,6 +71,9 @@ func CompileFile(srcPath, outDir string, opts Options) (string, error) {
 		return "", fmt.Errorf("vex parse %s: %w", srcPath, err)
 	}
 
+	if opts.SourceFile == "" {
+		opts.SourceFile = srcPath
+	}
 	if opts.SourceDir == "" {
 		opts.SourceDir = filepath.Dir(srcPath)
 	}
@@ -102,8 +108,19 @@ type compiler struct {
 	evtCounter      int
 	boundFields     map[string]bool
 	resolvedImports []resolvedGoxImport
-	compSymbols     map[string]string          // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
-	nsExports       map[string]map[string]bool // Namespace alias -> set of exported component names (for `<ui.Header />`)
+	compSymbols     map[string]string              // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+	nsModules       map[string]*scannedGoxModule   // Namespace alias -> scanned module info (for `<ui.Header />`)
+}
+
+type scannedComp struct {
+	Exported bool
+	File     string
+	Line     int
+}
+
+type scannedGoxModule struct {
+	Name       string
+	Components map[string]scannedComp
 }
 
 type resolvedGoxImport struct {
@@ -118,8 +135,8 @@ func (c *compiler) compile() ([]byte, error) {
 	}
 
 	c.compSymbols = make(map[string]string)
-	c.nsExports = make(map[string]map[string]bool)
-	if err := c.resolveGoxImports(); err != nil {
+	c.nsModules = make(map[string]*scannedGoxModule)
+	if err := c.validateAndResolveImports(); err != nil {
 		return nil, err
 	}
 
@@ -551,9 +568,21 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 	} else if dotIdx := strings.IndexByte(el.Tag, '.'); dotIdx != -1 {
 		ns := el.Tag[:dotIdx]
 		sym := el.Tag[dotIdx+1:]
-		if exports, ok := c.nsExports[ns]; ok {
-			if !exports[sym] {
-				return fmt.Errorf("vex: component %q is not exported by GoX module %q", sym, ns)
+		if modInfo, ok := c.nsModules[ns]; ok {
+			compInfo, exists := modInfo.Components[sym]
+			if !exists || !compInfo.Exported {
+				var hints []string
+				if exists && !compInfo.Exported {
+					hints = append(hints, fmt.Sprintf("add \"export\" before \"component %s\" (%s:%d)", sym, filepath.Base(compInfo.File), compInfo.Line))
+				}
+				return diag.Diagnostic{
+					File:     c.diagFile(),
+					Line:     el.Line,
+					Code:     "E031",
+					Severity: diag.Error,
+					Message:  fmt.Sprintf("%q is not exported by module %q", sym, ns),
+					Hints:    hints,
+				}
 			}
 			ctor = ns + ".New" + sym
 		}
@@ -592,80 +621,323 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 	return nil
 }
 
-// resolveGoxImports resolves GoX-only `from "..." use ...` declarations using ModFile.
-// Pure Go packages must always be imported with standard Go `import (...)`.
-//   - `from "ui" use { Header, Badge }` (IsNamed=true): imports specific exported components.
-//   - `from "ui" use ui [as alias]`     (IsNamed=false): finds `mod ui` in target dir and exposes its exports under `alias.<Component>`.
-func (c *compiler) resolveGoxImports() error {
-	if c.opts.ModFile == nil || len(c.file.GoxImports) == 0 {
+func (c *compiler) diagFile() string {
+	if c.opts.SourceFile != "" {
+		return filepath.Base(c.opts.SourceFile)
+	}
+	return c.file.Module + ".gox"
+}
+
+// validateAndResolveImports enforces Vex validation rules:
+//   - E001: unknown alias in `from "..." use ...` (with available aliases + Levenshtein hint)
+//   - E002: _mod.gox alias used inside standard Go `import (...)`
+//   - E030: `mod <name>` mismatch with directory alias in _mod.gox
+//   - E031: component not exported by target GoX module
+//   - E032: import cycle between GoX modules
+func (c *compiler) validateAndResolveImports() error {
+	if c.opts.ModFile == nil {
 		return nil
 	}
+
+	var errs diag.List
+
+	// Rule 1 (E002): Reject _mod.gox aliases used inside Go `import (...)`
+	for _, goImp := range c.file.GoImports {
+		base := strings.SplitN(goImp.Path, "/", 2)[0]
+		if _, isAlias := c.opts.ModFile.Aliases[base]; isAlias {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     goImp.Line,
+				Code:     "E002",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("%q is a %s alias, not a Go package", goImp.Path, c.opts.ModFile.FileName),
+				Hints:    []string{fmt.Sprintf("use: from %q use { ... }", goImp.Path)},
+			})
+		}
+	}
+
+	// Rule 4 (E030): Check if current file resides in a mapped alias dir and its `mod` matches the alias
+	if c.opts.SourceFile != "" && c.opts.ModFile.RootDir != "" {
+		if absSrcDir, err := filepath.Abs(filepath.Dir(c.opts.SourceFile)); err == nil {
+			for _, entry := range c.opts.ModFile.Entries {
+				if entry.Alias == "root" {
+					continue
+				}
+				target, err := c.opts.ModFile.Resolve(entry.Alias)
+				if err != nil {
+					continue
+				}
+				if absTarget, err := filepath.Abs(target); err == nil && absSrcDir == absTarget {
+					if c.file.Module != entry.Alias {
+						errs = append(errs, diag.Diagnostic{
+							File:     c.diagFile(),
+							Line:     1,
+							Code:     "E030",
+							Severity: diag.Error,
+							Message:  fmt.Sprintf("\"mod %s\" does not match alias %q (%s:%d)", c.file.Module, entry.Alias, c.opts.ModFile.FileName, entry.Line),
+							Hints:    []string{fmt.Sprintf("change \"mod %s\" to \"mod %s\"", c.file.Module, entry.Alias)},
+						})
+					}
+					break
+				}
+			}
+		}
+	}
+
+	// Rule 1 (E001) & Rule 4 (E031): Resolve `from "..." use ...`
 	for _, imp := range c.file.GoxImports {
 		targetPath, err := c.opts.ModFile.Resolve(imp.From)
 		if err != nil {
-			return fmt.Errorf("vex resolve %q: %w", imp.From, err)
+			aliases := c.opts.ModFile.AliasNames()
+			hints := []string{"available aliases: " + strings.Join(aliases, ", ")}
+			base := strings.SplitN(imp.From, "/", 2)[0]
+			if suggestion := diag.DidYouMean(base, aliases); suggestion != "" {
+				hints = append(hints, fmt.Sprintf("did you mean %q?", suggestion))
+			}
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     imp.Line,
+				Code:     "E001",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("unknown alias %q in %s", imp.From, c.opts.ModFile.FileName),
+				Hints:    hints,
+			})
+			continue
 		}
 
 		modules := scanGoxModules(targetPath)
 		if len(modules) == 0 {
-			return fmt.Errorf("vex: no .gox module found in %q (%s); for pure Go packages use standard `import`", imp.From, targetPath)
-		}
-
-		if c.opts.GenModule == "" {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     imp.Line,
+				Code:     "E001",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("no .gox module found in %q (%s)", imp.From, targetPath),
+				Hints:    []string{"for pure Go packages, use standard Go `import (...)`"},
+			})
 			continue
 		}
 
 		if imp.IsNamed {
-			// Named imports: find which GoX module in targetPath exports each requested component
 			for _, item := range imp.Items {
-				foundMod := ""
-				for modName, exports := range modules {
-					if exports[item.Name] {
-						foundMod = modName
-						break
+				var foundMod string
+				var unexported *scannedComp
+				var unexportedMod string
+
+				for modName, modInfo := range modules {
+					if compInfo, ok := modInfo.Components[item.Name]; ok {
+						if compInfo.Exported {
+							foundMod = modName
+							break
+						}
+						cp := compInfo
+						unexported = &cp
+						unexportedMod = modName
 					}
 				}
+
 				if foundMod == "" {
-					return fmt.Errorf("vex: exported component %q not found in %q (%s)", item.Name, imp.From, targetPath)
+					var hints []string
+					modLabel := imp.From
+					if unexported != nil {
+						modLabel = unexportedMod
+						hints = append(hints, fmt.Sprintf("add \"export\" before \"component %s\" (%s:%d)", item.Name, filepath.Base(unexported.File), unexported.Line))
+					}
+					errs = append(errs, diag.Diagnostic{
+						File:     c.diagFile(),
+						Line:     imp.Line,
+						Code:     "E031",
+						Severity: diag.Error,
+						Message:  fmt.Sprintf("%q is not exported by module %q", item.Name, modLabel),
+						Hints:    hints,
+					})
+					continue
 				}
-				c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
-					Alias: foundMod,
-					Path:  c.opts.GenModule + "/gen/" + foundMod,
-				})
-				localName := item.Name
-				if item.Alias != "" {
-					localName = item.Alias
+
+				if c.opts.GenModule != "" {
+					c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+						Alias: foundMod,
+						Path:  c.opts.GenModule + "/gen/" + foundMod,
+					})
+					localName := item.Name
+					if item.Alias != "" {
+						localName = item.Alias
+					}
+					c.compSymbols[localName] = foundMod + ".New" + item.Name
 				}
-				c.compSymbols[localName] = foundMod + ".New" + item.Name
 			}
 			continue
 		}
 
-		// Default / module namespace import: `from "ui" use ui [as alias]` -> requires `mod ui`
+		// Default / module namespace import: `from "ui" use ui [as alias]`
 		item := imp.Items[0]
-		exports, ok := modules[item.Name]
+		modInfo, ok := modules[item.Name]
 		if !ok {
-			return fmt.Errorf("vex: no GoX module `mod %s` found in %q (%s)", item.Name, imp.From, targetPath)
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     imp.Line,
+				Code:     "E030",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("no GoX module \"mod %s\" found in %q (%s)", item.Name, imp.From, targetPath),
+			})
+			continue
 		}
-		if len(exports) == 0 {
-			return fmt.Errorf("vex: GoX module `mod %s` in %q has no exported components", item.Name, imp.From)
+		hasAnyExport := false
+		for _, comp := range modInfo.Components {
+			if comp.Exported {
+				hasAnyExport = true
+				break
+			}
 		}
-		localAlias := item.Name
-		if item.Alias != "" {
-			localAlias = item.Alias
+		if !hasAnyExport {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     imp.Line,
+				Code:     "E031",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("module %q has no exported components", item.Name),
+			})
+			continue
 		}
-		c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
-			Alias: localAlias,
-			Path:  c.opts.GenModule + "/gen/" + item.Name,
+		if c.opts.GenModule != "" {
+			localAlias := item.Name
+			if item.Alias != "" {
+				localAlias = item.Alias
+			}
+			c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+				Alias: localAlias,
+				Path:  c.opts.GenModule + "/gen/" + item.Name,
+			})
+			c.nsModules[localAlias] = modInfo
+		}
+	}
+
+	// Rule 4 (E032): Detect import cycles across GoX modules
+	if cycle := detectImportCycle(c.file, c.opts.ModFile); len(cycle) > 0 {
+		errs = append(errs, diag.Diagnostic{
+			File:     c.diagFile(),
+			Line:     1,
+			Code:     "E032",
+			Severity: diag.Error,
+			Message:  "import cycle: " + strings.Join(cycle, " → "),
 		})
-		c.nsExports[localAlias] = exports
+	}
+
+	if errs.HasErrors() {
+		return errs
 	}
 	return nil
 }
 
-// scanGoxModules scans a directory (or single .gox file) and returns map[modName]map[exportedComponentName]true.
-func scanGoxModules(targetPath string) map[string]map[string]bool {
-	result := make(map[string]map[string]bool)
+// detectImportCycle performs a DFS over GoX module imports starting from rootFile.
+func detectImportCycle(rootFile *parser.File, mf *modfile.ModFile) []string {
+	if mf == nil || len(rootFile.GoxImports) == 0 {
+		return nil
+	}
+	// Cache alias -> list of imported aliases
+	depsCache := make(map[string][]string)
+	getDeps := func(alias string) []string {
+		if deps, ok := depsCache[alias]; ok {
+			return deps
+		}
+		target, err := mf.Resolve(alias)
+		if err != nil {
+			depsCache[alias] = nil
+			return nil
+		}
+		var deps []string
+		seen := make(map[string]bool)
+		addFromFile := func(fp string) {
+			data, err := os.ReadFile(fp)
+			if err != nil {
+				return
+			}
+			f, err := parser.Parse(string(data))
+			if err != nil {
+				return
+			}
+			for _, imp := range f.GoxImports {
+				a := strings.SplitN(imp.From, "/", 2)[0]
+				if !seen[a] {
+					seen[a] = true
+					deps = append(deps, a)
+				}
+			}
+		}
+		if info, err := os.Stat(target); err == nil {
+			if !info.IsDir() {
+				addFromFile(target)
+			} else if entries, err := os.ReadDir(target); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() && strings.HasSuffix(e.Name(), ".gox") && !modfile.IsModFile(e.Name()) {
+						addFromFile(filepath.Join(target, e.Name()))
+					}
+				}
+			}
+		}
+		depsCache[alias] = deps
+		return deps
+	}
+
+	startNode := rootFile.Module
+	// Determine if rootFile corresponds to an alias (e.g. "root" or its module name)
+	if _, ok := mf.Aliases[startNode]; !ok {
+		if _, hasRoot := mf.Aliases["root"]; hasRoot {
+			startNode = "root"
+		}
+	}
+
+	visited := make(map[string]bool)
+	inStack := map[string]bool{startNode: true}
+	path := []string{startNode}
+
+	var dfs func(node string) []string
+	dfs = func(node string) []string {
+		for _, next := range getDeps(node) {
+			if inStack[next] {
+				// Found cycle: slice from where `next` first appears
+				for i, n := range path {
+					if n == next {
+						return append(append([]string{}, path[i:]...), next)
+					}
+				}
+				return append(append([]string{}, path...), next)
+			}
+			if visited[next] {
+				continue
+			}
+			inStack[next] = true
+			path = append(path, next)
+			if cyc := dfs(next); len(cyc) > 0 {
+				return cyc
+			}
+			path = path[:len(path)-1]
+			delete(inStack, next)
+			visited[next] = true
+		}
+		return nil
+	}
+
+	for _, imp := range rootFile.GoxImports {
+		next := strings.SplitN(imp.From, "/", 2)[0]
+		if next == startNode {
+			return []string{startNode, next}
+		}
+		inStack[next] = true
+		path = append(path, next)
+		if cyc := dfs(next); len(cyc) > 0 {
+			return cyc
+		}
+		path = path[:len(path)-1]
+		delete(inStack, next)
+		visited[next] = true
+	}
+	return nil
+}
+
+// scanGoxModules scans a directory (or single .gox file) and returns map[modName]*scannedGoxModule.
+func scanGoxModules(targetPath string) map[string]*scannedGoxModule {
+	result := make(map[string]*scannedGoxModule)
 	addFile := func(filePath string) {
 		data, err := os.ReadFile(filePath)
 		if err != nil {
@@ -675,12 +947,19 @@ func scanGoxModules(targetPath string) map[string]map[string]bool {
 		if err != nil || f.Module == "" {
 			return
 		}
-		if result[f.Module] == nil {
-			result[f.Module] = make(map[string]bool)
+		mod := result[f.Module]
+		if mod == nil {
+			mod = &scannedGoxModule{
+				Name:       f.Module,
+				Components: make(map[string]scannedComp),
+			}
+			result[f.Module] = mod
 		}
 		for _, comp := range f.Components {
-			if comp.Exported {
-				result[f.Module][comp.Name] = true
+			mod.Components[comp.Name] = scannedComp{
+				Exported: comp.Exported,
+				File:     filePath,
+				Line:     comp.Line,
 			}
 		}
 	}

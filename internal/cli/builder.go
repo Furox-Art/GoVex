@@ -64,7 +64,16 @@ func NewBuilder(projectDir string) (*Builder, error) {
 // CompileGox scans ProjectDir for `.gox` files and compiles only those whose content changed.
 func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration, err error) {
 	start := time.Now()
-	mf, _ := modfile.Load(b.ProjectDir)
+	var mf *modfile.ModFile
+	if hasModFile(b.ProjectDir) {
+		mf, err = modfile.Load(b.ProjectDir)
+		if err != nil {
+			return 0, 0, time.Since(start), err
+		}
+		for _, w := range mf.Warnings {
+			fmt.Printf("  %s %s\n", Yellow("⚠"), Yellow(w.Format()))
+		}
+	}
 
 	userMod := ""
 	if userModBytes, readErr := os.ReadFile(filepath.Join(b.ProjectDir, "go.mod")); readErr == nil {
@@ -295,6 +304,16 @@ func detectGoXRepoRoot() string {
 	}
 	cwd, _ := os.Getwd()
 	return cwd
+}
+
+func hasModFile(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, modfile.FileName)); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, modfile.AltFileName)); err == nil {
+		return true
+	}
+	return false
 }
 
 func writeIfChanged(path string, content []byte) error {
