@@ -148,17 +148,32 @@ func (c *compiler) emitImports() {
 	seen[RuntimeImportPath] = true
 
 	for _, imp := range c.file.GoImports {
-		if seen[imp.Path] {
+		resolvedPath := resolveBuiltinImport(imp.Path)
+		if seen[resolvedPath] {
 			continue
 		}
-		seen[imp.Path] = true
+		seen[resolvedPath] = true
 		if imp.Alias != "" {
-			fmt.Fprintf(&c.buf, "\t%s %q\n", imp.Alias, imp.Path)
+			fmt.Fprintf(&c.buf, "\t%s %q\n", imp.Alias, resolvedPath)
 		} else {
-			fmt.Fprintf(&c.buf, "\t%q\n", imp.Path)
+			fmt.Fprintf(&c.buf, "\t%q\n", resolvedPath)
 		}
 	}
 	c.buf.WriteString(")\n\n")
+}
+
+// resolveBuiltinImport maps ergonomic `gox/*` shorthand imports to the GoX module packages.
+func resolveBuiltinImport(path string) string {
+	switch path {
+	case "gox/styles", "gox/pkg/styles":
+		return "github.com/newoxanamerym/GoX/pkg/styles"
+	case "gox/runtime", "gox/pkg/runtime":
+		return "github.com/newoxanamerym/GoX/pkg/runtime"
+	case "gox/server", "gox/pkg/server":
+		return "github.com/newoxanamerym/GoX/pkg/server"
+	default:
+		return path
+	}
 }
 
 func (c *compiler) emitComponent(comp *parser.Component) error {

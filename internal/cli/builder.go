@@ -217,7 +217,7 @@ func (b *Builder) ensureAutoMain() error {
 	}
 
 	var goModBuf strings.Builder
-	fmt.Fprintf(&goModBuf, "module goxapp\n\ngo %s\n\n", goVer)
+	fmt.Fprintf(&goModBuf, "module __gox_internal__\n\ngo %s\n\n", goVer)
 	fmt.Fprintf(&goModBuf, "require github.com/newoxanamerym/GoX v0.0.0-00010101000000-000000000000\n")
 	fmt.Fprintf(&goModBuf, "replace github.com/newoxanamerym/GoX => %s\n", goxRepoRoot)
 
@@ -225,7 +225,7 @@ func (b *Builder) ensureAutoMain() error {
 	// inherit its module path, requires, replaces, and go.sum automatically.
 	if userModBytes, err := os.ReadFile(filepath.Join(b.ProjectDir, "go.mod")); err == nil {
 		userModName, extraDirectives := parseUserGoMod(string(userModBytes))
-		if userModName != "" && userModName != "github.com/newoxanamerym/GoX" {
+		if userModName != "" && userModName != "github.com/newoxanamerym/GoX" && userModName != "__gox_internal__" {
 			fmt.Fprintf(&goModBuf, "\nrequire %s v0.0.0-00010101000000-000000000000\n", userModName)
 			fmt.Fprintf(&goModBuf, "replace %s => %s\n", userModName, b.ProjectDir)
 		}
@@ -251,7 +251,7 @@ package main
 import (
 	"log"
 
-	rootpkg "goxapp/gen/%s"
+	rootpkg "__gox_internal__/gen/%s"
 	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
 	"github.com/newoxanamerym/GoX/pkg/server"
 )

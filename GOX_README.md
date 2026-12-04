@@ -65,12 +65,16 @@ Un fichier `.gox` est dédié aux **composants UI** — il ne remplace pas les f
    - Switch ponctuel vers le navigateur via **`@js(...)`** + injection explicite Go → JS via **`$var`**.
    - **`return (...)` obligatoire** pour la vue HTML.
 
-### Règles de frontière Go ↔ Navigateur
+### Règles de frontière : les 3 ponts `@` de GoX
 
-- **`@js(...)`** : le symbole `@` n'existe pas dans la grammaire Go → **zéro conflit de syntaxe** et repère visuel immédiat.
+Le symbole `@` n'existe pas dans la grammaire Go → **zéro conflit de syntaxe** et repère visuel immédiat. GoX unifie toutes les frontières autour de 3 directives compilées par **Vex** :
+
+- **`@go(...)`** *(ou `{@go(...)}`)* : exécute n'importe quel code Go natif dans la vue HTML (`for`, `if/else`, `switch`, variables locales…) sans réinventer la syntaxe Go — validé directement par le compilateur Go.
+- **`@js(...)`** / **`@js[T](...)`** : pont ponctuel vers le navigateur.
   - Exécution simple : `@js(navigator.clipboard.writeText($title))`
-  - Exécution avec valeur de retour vers Go : `name := @js(window.prompt("Nom :", $current))`
+  - Exécution typée avec valeur de retour vers Go : `name := @js[string](window.prompt("Nom :", $current))`
   - Interaction 100% locale dans le HTML (zéro aller-retour serveur) : `onClick={@js(window.scrollTo(0, 0))}`
+- **`@style(...)`** : CSS embarqué directement dans le fichier `.gox` (top-level ou dans le composant), collecté automatiquement par **Vex** et injecté dans `<head>`.
 - **`$var`** : préfixe obligatoire pour injecter une variable Go dans `@js(...)`.
   - Rend explicite ce qui traverse la frontière serveur → navigateur.
   - Empêche toute fuite accidentelle de variables sensibles Go (`db`, secrets, tokens…).
@@ -156,43 +160,82 @@ export component TaskBoard(projectID int) {
 
 ---
 
-## 4. Architecture technique (Dev & Prod)
+## 3.5. Système de Styling (4 niveaux)
 
-### Dossier caché `.gox/` (géré automatiquement, gitignored)
+GoX combine la liberté du CSS natif avec le confort typé façon Flutter :
+
+1. **Package natif `gox/styles` (structs Go typées façon Flutter)** :
+   ```go
+   import (
+       "gox/styles"
+   )
+
+   cardStyle := styles.Style{
+       Bg:      styles.Colors.White,
+       Padding: styles.EdgeAll(styles.Px(20)),
+       Radius:  styles.Px(12),
+       Border:  styles.Border(1, styles.Colors.Gray200),
+   }
+   dangerCard := cardStyle.Merge(styles.Style{Bg: styles.Colors.Red600, Color: styles.Colors.White})
+   ```
+   `styles.Style` implémente `fmt.Stringer` et s'utilise directement dans le HTML : `<div style={cardStyle}>...</div>`.
+   *(Helpers inclus : `Px`, `Rem`, `Pct`, `EdgeAll`, `EdgeXY`, `Border`, `Colors`, `.Merge(...)`.)*
+2. **Blocs `@style(...)`** directement dans un `.gox` (top-level ou dans le composant) :
+   ```go
+   @style(
+       .container {
+           max-width: 600px;
+           margin: 2rem auto;
+           padding: 2rem;
+           border-radius: 10px;
+           background: #fff;
+           box-shadow: 0 0 15px rgba(0, 0, 0, 0.1);
+       }
+   )
+   ```
+3. **CSS globaux** via `import "./global.css"` : inlinés automatiquement par **Vex**.
+4. **Attributs HTML `class="..."` natifs** : conservés tels quels (compatible CSS classique ou Tailwind).
+
+---
+
+## 4. Architecture technique (Compilateur **Vex**, Dev & Prod)
+
+### Structure d'un projet GoX (zéro boilerplate)
 
 ```text
-.gox/
-├── gen/        # Fichiers .go générés depuis les .gox (découpés par package)
-├── client/     # Micro-runtime JS (~3-5 Ko) + CSS bundlés via esbuild (lib Go)
-├── cache/      # Hashes AST des .gox + cache de build incrémental Go
-└── dev-server  # Binaire dev courant (remplacé à chaud par gox dev)
+mon-projet/
+├── _mod.gox          # (optionnel, ou _mods.gox) Alias de dossiers
+├── go.mod            # (optionnel) Pour tes packages Go locaux & dépendances tierces
+├── core/
+│   └── App.gox       # Point d'entrée de l'app (zéro main.go à écrire !)
+├── services/         # Logique backend Go pure (DB, auth, etc.)
+└── .gox/             # Dossier caché (gitignored) géré par Vex & gox dev
+    ├── go.mod        # Auto-généré (hérite automatiquement de ton go.mod racine)
+    ├── main.go       # Auto-généré (monte core/App.gox)
+    ├── gen/          # Fichiers *_gox.go générés par Vex (découpés par package)
+    └── dev-server    # Binaire dev courant (remplacé à chaud par gox dev)
 ```
 
-> **Zéro Node.js même en développement :** `esbuild` est écrit en Go et s'importe directement comme librairie dans le CLI `gox`.
+> **Zéro Node.js même en développement :** **Vex** (compilateur `.gox → .go`), le serveur WebSocket RFC 6455 et le CLI `gox` sont 100% en Go standard (zéro dépendance externe).
 
-### Workflow `gox dev` (Hot Reload rapide)
+### Workflow `gox dev` (Hot Reload + Error Overlay)
 
-Le CLI `gox dev` agit comme un **reverse-proxy** devant `.gox/dev-server`. Pendant le swap du binaire (~200 ms), le proxy met les requêtes en attente au lieu de renvoyer `Connection refused`.
+Le CLI `gox dev` agit comme un **reverse-proxy** devant `.gox/dev-server`. Pendant le swap du binaire (~200–350 ms), le proxy met les requêtes en attente au lieu de renvoyer `Connection refused`.
 
-| Modification | Pipeline déclenché | Temps cible |
-| :--- | :--- | :--- |
-| **CSS ou expression `@js(...)` seule** | **0 build Go** — `esbuild` en mémoire + push WebSocket (HMR) | **~5 – 15 ms** |
-| **Logique Go ou HTML dans un `.gox`** | Transpilation du seul `.gox` modifié → `go build -gcflags="-N -l"` (cache incrémental par package) → swap binaire + morph DOM via WebSocket | **~150 – 350 ms** |
-
-*(Note : ne pas utiliser les `plugin` Go `.so` pour le hot-reload car ils ne sont pas déchargeables en RAM et cassent sur Windows. Le cache incrémental natif de Go par package est fiable et déjà très rapide.)*
+- **CLI coloré** : bannière Vite-style, logs `↻ Changed`, `✓ Ready` avec timings Vex + Go, erreurs encadrées en rouge.
+- **Error Overlay navigateur** : en cas d'erreur de parse **Vex** ou de compilation Go, un overlay sombre s'affiche directement dans l'onglet ouvert (façon Vite/React) et **recharge automatiquement** l'application dès que le fichier est corrigé.
 
 ### Workflow `gox build` (Production)
 
-- **Mode par défaut (`gox build`)** : compile un **binaire unique** contenant le serveur Go, les templates compilés (écriture directe dans `io.Writer`) et les micro-assets JS/CSS embarqués via `//go:embed` (avec code-splitting par route/îlot).
-- **Mode gros projets (`gox build --cdn`)** : compile le binaire Go et exporte les assets statiques dans `dist/` pour un déploiement derrière un CDN / Nginx.
+- **`gox build`** : transpile les `.gox` avec **Vex** et produit un **binaire unique natif** (`-trimpath -ldflags="-s -w"`, ~6,5 Mo pour une app complète) contenant le serveur Go, les templates compilés (écriture directe dans `io.Writer`) et le micro-runtime JS/CSS embarqué via `//go:embed`.
 
 ### Runtime Client (Navigateur)
 
-Un micro-script (~3 à 5 Ko minifié/gzippé) chargé automatiquement :
+Un micro-script (~3 Ko) embarqué via `//go:embed` :
 - Maintient la connexion **WebSocket** avec l'instance du composant Go.
-- Envoie les événements (`onSubmit`, `onClick`) et applique les **patchs DOM** (morphing léger).
-- Exécute les instructions **`@js(...)`** envoyées par Go et renvoie la valeur de retour si Go l'attend (`newTitle := @js(...)`).
-- Garde la saisie locale dans les `<input bind={...}>` pour éviter un aller-retour réseau à chaque frappe (synchronisation au `onSubmit` ou sur événement ciblé).
+- Envoie les événements (`onSubmit`, `onClick`) et applique les **patchs DOM** (morphing léger sans perte de focus).
+- Exécute les instructions **`@js(...)`** envoyées par Go et renvoie la valeur de retour si Go l'attend (`newTitle := @js[string](...)`).
+- Garde la saisie locale dans les `<input bind={...}>` pour éviter un aller-retour réseau à chaque frappe (synchronisation au `onSubmit` / événement).
 
 ---
 
@@ -200,23 +243,24 @@ Un micro-script (~3 à 5 Ko minifié/gzippé) chargé automatiquement :
 
 L'objectif n'est **pas** de tout construire, mais de prouver le concept avec un prototype fonctionnel et une vidéo de démo de 45–60 secondes pour tester la réaction de la communauté Go.
 
-- [ ] **Jour 1 — Parseur `.gox` & `_mod.gox`**
-  - Lire `_mod.gox` et résoudre les imports `from "..." use { ... }`.
-  - Parser la structure `mod`, `import (...)`, `export component`, `state`, `@js(...)` et le bloc `return (...)` HTML.
-- [ ] **Jour 2 — Compilateur `.gox` → `.go`**
-  - Générer le code Go dans `.gox/gen/` (rendu HTML dans un `bytes.Buffer` / `io.Writer`).
-  - Transformer `state` en structure réactive déclenchant un re-render ciblé.
-- [ ] **Jour 3 — Pont Temps Réel & Micro-runtime JS**
-  - Serveur HTTP + WebSocket en Go.
+- [x] **Jour 1 — Parseur `.gox` & `_mod.gox` / `_mods.gox`**
+  - Lire `_mod.gox` / `_mods.gox` et résoudre les imports `from "..." use { ... }`.
+  - Parser `mod`, `import (...)`, `export component`, `state`, `@go(...)`, `@js(...)`, `@style(...)` et `return (...)`.
+  - Extension VS Code TextMate (`gox_ext.vsix`) prête.
+- [x] **Jour 2 — Compilateur Vex (`.gox` → `.go`)**
+  - Générer le code Go formaté dans `.gox/gen/` (rendu HTML dans `io.Writer` avec échappement XSS auto).
+  - Architecture par closure préservant l'inférence de type Go sur `state` + raccourcis `gox/styles`, `gox/runtime`, `gox/server`.
+- [x] **Jour 3 — Pont Temps Réel & Micro-runtime JS**
+  - Serveur HTTP SSR + WebSocket RFC 6455 (0 dépendance).
   - Micro-runtime JS (~3 Ko) : capture d'événements (`onClick`, `onSubmit`, `bind`) + morphing DOM léger.
-- [ ] **Jour 4 — Switch `@js(...)` & `$var`**
-  - Sérialisation JSON des variables `$var` vers le client.
-  - Canal d'exécution `@js(...)` avec attente synchrone côté Go quand une valeur de retour est assignée (`res := @js(...)`).
-- [ ] **Jour 5 — CLI `gox dev` & `gox build`**
-  - File watcher + recompilation incrémentale + reverse-proxy sans coupure + reload navigateur.
-  - Commande `gox build` produisant 1 binaire autonome (`//go:embed`).
+- [x] **Jour 4 — Switch `@js(...)` & `$var` + Styling**
+  - Sérialisation JSON des variables `$var` vers le client + canal synchrone `@js[T](...)` avec annulation sur déconnexion.
+  - Styling en 4 niveaux : `pkg/styles` (Flutter-style), `@style(...)`, `.css` globaux, `class="..."`.
+- [x] **Jour 5 — CLI `gox dev` & `gox build`**
+  - File watcher + recompilation incrémentale (cache SHA-256) + reverse-proxy sans coupure + CLI coloré + Error Overlay navigateur.
+  - Architecture zéro boilerplate (`core/App.gox`, `go.mod` optionnel, `.gox/` caché) et `gox build` (~6,5 Mo).
 - [ ] **Jour 6 — App Vitrine (`TaskBoard.gox`)**
-  - Construire une démo propre (liste de tâches persistée en mémoire/SQLite, ajout, renommage via `@js(window.prompt(...))`, copie clipboard, scroll).
+  - Construire une démo propre (liste de tâches persistée en mémoire/SQLite, ajout, renommage via `@js[string](window.prompt(...))`, copie clipboard, scroll).
   - Mesurer la taille du binaire, la RAM utilisée (~15–20 Mo) et la vitesse de reload.
 - [ ] **Jour 7 — Vidéo & Validation Communauté**
   - Enregistrer une démo courte (45–60s) : code `.gox` à gauche, navigateur + métriques RAM/binaire à droite.

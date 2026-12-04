@@ -2,13 +2,14 @@ mod App
 
 import(
     "fmt"
-"gox/style"
+    "gox/pkg/styles"
 )
 
 
 
 export component App() {
     msg := fmt.Sprintf("Hello World, from %s !", "GoX")
+    
 
     return (
         <div class="main">
