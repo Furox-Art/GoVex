@@ -35,6 +35,8 @@ export component HelloApp() {
         }
     }
 
+    @js(window.document.title = "Test")
+
     return (
         <main class="container">
             <h1>Hello, {name} !</h1>

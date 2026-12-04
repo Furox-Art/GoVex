@@ -33,6 +33,15 @@ func (p *parser) parseFile() (*File, error) {
 			break
 		}
 
+		if p.peek() == '@' && strings.HasPrefix(p.src[p.pos:], "@style") {
+			sb, err := p.parseStyleBlock()
+			if err != nil {
+				return nil, err
+			}
+			file.Styles = append(file.Styles, sb)
+			continue
+		}
+
 		kw := p.peekIdent()
 		switch kw {
 		case "mod":
@@ -59,7 +68,13 @@ func (p *parser) parseFile() (*File, error) {
 			if err != nil {
 				return nil, err
 			}
-			file.GoImports = append(file.GoImports, imps...)
+			for _, imp := range imps {
+				if strings.HasSuffix(imp.Path, ".css") {
+					file.CSSImports = append(file.CSSImports, imp.Path)
+				} else {
+					file.GoImports = append(file.GoImports, imp)
+				}
+			}
 
 		case "export":
 			p.readIdent()
@@ -350,6 +365,16 @@ func (p *parser) parseComponentBody(comp *Component) error {
 			continue
 		}
 
+		// Detect @style(...) inside component body
+		if ch == '@' && strings.HasPrefix(p.src[p.pos:], "@style") {
+			sb, err := p.parseStyleBlock()
+			if err != nil {
+				return err
+			}
+			comp.Styles = append(comp.Styles, sb)
+			continue
+		}
+
 		// Detect @js(...) or @js[Type](...)
 		if ch == '@' && strings.HasPrefix(p.src[p.pos:], "@js") {
 			hasReturn := looksLikeAssignmentBefore(goBuf.String())
@@ -465,6 +490,23 @@ func (p *parser) parseStateDecl() (StateDecl, error) {
 		Name: name,
 		Type: strings.TrimSpace(typ.String()),
 		Init: strings.TrimSpace(initExpr),
+		Line: line,
+	}, nil
+}
+
+// parseStyleBlock parses `@style(...)`.
+func (p *parser) parseStyleBlock() (StyleBlock, error) {
+	line := p.line
+	if !p.consumeString("@style") {
+		return StyleBlock{}, p.errf("expected '@style'")
+	}
+	p.skipHorizontalSpace()
+	if !p.consume('(') {
+		return StyleBlock{}, p.errf("expected '(' after '@style'")
+	}
+	css := strings.TrimSpace(p.readUntilMatching('(', ')'))
+	return StyleBlock{
+		CSS:  css,
 		Line: line,
 	}, nil
 }

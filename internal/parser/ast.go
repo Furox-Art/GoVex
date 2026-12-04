@@ -5,7 +5,15 @@ type File struct {
 	Module     string
 	GoxImports []GoxImport
 	GoImports  []GoImport
+	CSSImports []string
+	Styles     []StyleBlock
 	Components []*Component
+}
+
+// StyleBlock represents a `@style(...)` CSS block.
+type StyleBlock struct {
+	CSS  string
+	Line int
 }
 
 // GoxImport represents:
@@ -37,6 +45,7 @@ type Component struct {
 	Params       []Param
 	States       []StateDecl
 	JSCalls      []JSCall
+	Styles       []StyleBlock
 	EarlyReturns []EarlyReturn
 	GoLogic      string // Raw Go logic (excluding top-level state decls and final return view)
 	View         Node   // The main returned HTML/JSX root node

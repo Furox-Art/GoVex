@@ -59,6 +59,8 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 		}
 	}
 
+	ctx.ExecJS("window.document.title = \"Test\"", nil)
+
 	comp.render = func(w io.Writer) error {
 		__evtSeq := 0
 		_ = __evtSeq
