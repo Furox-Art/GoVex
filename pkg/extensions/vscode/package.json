@@ -1,0 +1,38 @@
+{
+  "name": "gox-lang",
+  "displayName": "GoX",
+  "description": "Syntax highlighting for GoX (.gox) components and _mod.gox files",
+  "version": "0.0.1",
+  "publisher": "newoxanamerym",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "gox",
+        "aliases": [
+          "GoX",
+          "gox"
+        ],
+        "extensions": [
+          ".gox"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gox",
+        "scopeName": "source.gox",
+        "path": "./syntaxes/gox.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "EXT_NAME=gox_ext.vsix; vsce package --out $EXT_NAME"
+  }
+}

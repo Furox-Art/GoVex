@@ -8,6 +8,7 @@ import (
 
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
+	"github.com/newoxanamerym/GoX/internal/vex"
 )
 
 func main() {
@@ -28,6 +29,29 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gox parse error: %v\n", err)
 			os.Exit(1)
 		}
+	case "compile":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: gox compile <file.gox> [--out <dir>] [--stdout]")
+			os.Exit(1)
+		}
+		filePath := os.Args[2]
+		outDir := ".gox/gen"
+		toStdout := false
+		for i := 3; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "--stdout":
+				toStdout = true
+			case "--out":
+				if i+1 < len(os.Args) {
+					outDir = os.Args[i+1]
+					i++
+				}
+			}
+		}
+		if err := runCompile(filePath, outDir, toStdout); err != nil {
+			fmt.Fprintf(os.Stderr, "vex compile error: %v\n", err)
+			os.Exit(1)
+		}
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -38,10 +62,33 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println(`GoX — Framework Web Fullstack Go-First (POC)
+	fmt.Println(`GoX — Framework Web Fullstack Go-First (Compiler: Vex)
 
 Usage:
-  gox parse <file.gox> [--json]   Parse a .gox file and inspect its AST & resolved imports`)
+  gox parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
+  gox compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex (default: .gox/gen)`)
+}
+
+func runCompile(filePath, outDir string, toStdout bool) error {
+	if toStdout {
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return err
+		}
+		out, err := vex.CompileSource(string(data), vex.DefaultOptions())
+		if err != nil {
+			return err
+		}
+		fmt.Print(string(out))
+		return nil
+	}
+
+	target, err := vex.CompileFile(filePath, outDir, vex.DefaultOptions())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Vex compiled %s -> %s\n", filePath, target)
+	return nil
 }
 
 func runParse(filePath string, asJSON bool) error {

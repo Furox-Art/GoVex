@@ -1,0 +1,303 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "GoX",
+  "scopeName": "source.gox",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#gox-directives" },
+    { "include": "#js-bridge" },
+    { "include": "#jsx-tags" },
+    { "include": "#strings" },
+    { "include": "#go-keywords" },
+    { "include": "#go-types" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.gox",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.gox",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.block.html.gox",
+          "begin": "<!--",
+          "end": "-->"
+        }
+      ]
+    },
+    "gox-directives": {
+      "patterns": [
+        {
+          "match": "\\b(mod)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.package.gox" },
+            "2": { "name": "entity.name.namespace.gox" }
+          }
+        },
+        {
+          "match": "\\b(export)\\s+(component)\\s+([A-Z][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.export.gox" },
+            "2": { "name": "storage.type.component.gox" },
+            "3": { "name": "entity.name.type.component.gox" }
+          }
+        },
+        {
+          "match": "\\b(component)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.component.gox" },
+            "2": { "name": "entity.name.type.component.gox" }
+          }
+        },
+        {
+          "match": "\\b(state)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.state.gox" },
+            "2": { "name": "variable.other.state.gox" }
+          }
+        },
+        {
+          "name": "keyword.control.import.gox",
+          "match": "\\b(from|use|as)\\b"
+        },
+        {
+          "name": "keyword.operator.arrow.gox",
+          "match": "->|=>"
+        }
+      ]
+    },
+    "js-bridge": {
+      "patterns": [
+        {
+          "name": "meta.embedded.js.gox",
+          "begin": "(@js)(?:(\\[)([^\\]]+)(\\]))?(\\()",
+          "beginCaptures": {
+            "1": { "name": "entity.name.tag.directive.gox" },
+            "2": { "name": "punctuation.bracket.square.gox" },
+            "3": { "name": "entity.name.type.gox" },
+            "4": { "name": "punctuation.bracket.square.gox" },
+            "5": { "name": "punctuation.section.parens.begin.gox" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.parens.end.gox" }
+          },
+          "patterns": [
+            { "include": "#js-inner" }
+          ]
+        }
+      ]
+    },
+    "js-inner": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            { "include": "#js-inner" }
+          ]
+        },
+        {
+          "name": "variable.other.injected.gox",
+          "match": "\\$[a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)*(?:\\(\\))?"
+        },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        {
+          "name": "support.variable.dom.js.gox",
+          "match": "\\b(window|document|navigator|console|localStorage|sessionStorage|fetch|Math|JSON|Promise)\\b"
+        },
+        {
+          "name": "entity.name.function.js.gox",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\s*\\()"
+        }
+      ]
+    },
+    "jsx-tags": {
+      "patterns": [
+        {
+          "name": "meta.tag.component.close.gox",
+          "match": "(</)([A-Z][a-zA-Z0-9_.-]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.gox" },
+            "2": { "name": "support.class.component.gox" },
+            "3": { "name": "punctuation.definition.tag.end.gox" }
+          }
+        },
+        {
+          "name": "meta.tag.html.close.gox",
+          "match": "(</)([a-z][a-zA-Z0-9_.-]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.gox" },
+            "2": { "name": "entity.name.tag.html.gox" },
+            "3": { "name": "punctuation.definition.tag.end.gox" }
+          }
+        },
+        {
+          "name": "meta.tag.component.open.gox",
+          "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.gox" },
+            "2": { "name": "support.class.component.gox" }
+          },
+          "end": "/?>",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.gox" }
+          },
+          "patterns": [
+            { "include": "#jsx-attributes" }
+          ]
+        },
+        {
+          "name": "meta.tag.html.open.gox",
+          "begin": "(<)([a-z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.gox" },
+            "2": { "name": "entity.name.tag.html.gox" }
+          },
+          "end": "/?>",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.gox" }
+          },
+          "patterns": [
+            { "include": "#jsx-attributes" }
+          ]
+        }
+      ]
+    },
+    "jsx-attributes": {
+      "patterns": [
+        {
+          "match": "\\b(bind|on[A-Z][a-zA-Z0-9_]*)\\s*(=)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.event.gox" },
+            "2": { "name": "punctuation.separator.key-value.gox" }
+          }
+        },
+        {
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_:-]*)\\s*(=)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.gox" },
+            "2": { "name": "punctuation.separator.key-value.gox" }
+          }
+        },
+        { "include": "#strings" },
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.embedded.begin.gox" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.embedded.end.gox" }
+          },
+          "patterns": [
+            { "include": "#js-bridge" },
+            { "include": "#strings" },
+            { "include": "#go-keywords" },
+            { "include": "#constants" },
+            { "include": "#numbers" },
+            { "include": "#functions" },
+            { "include": "#operators" }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.gox",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.gox",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.gox",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.gox",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.raw.gox",
+          "begin": "`",
+          "end": "`"
+        }
+      ]
+    },
+    "go-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.gox",
+          "match": "\\b(if|else|for|range|return|switch|case|default|break|continue|defer|go|select|fallthrough|goto)\\b"
+        },
+        {
+          "name": "keyword.other.gox",
+          "match": "\\b(package|import|func|var|const|type|struct|interface|map|chan)\\b"
+        }
+      ]
+    },
+    "go-types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.gox",
+          "match": "\\b(bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.gox",
+          "match": "\\b(true|false|nil|iota)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.gox",
+          "match": "\\b0[xX][0-9a-fA-F_]+|\\b[0-9][0-9_]*(?:\\.[0-9_]+)?\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.gox",
+          "match": "\\b(append|cap|clear|close|complex|copy|delete|imag|len|make|max|min|new|panic|print|println|real|recover)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.gox",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.gox",
+          "match": ":=|==|!=|<=|>=|&&|\\|\\||<-|\\+\\+|--|[+\\-*/%&|^!<>=?:]"
+        }
+      ]
+    }
+  }
+}
