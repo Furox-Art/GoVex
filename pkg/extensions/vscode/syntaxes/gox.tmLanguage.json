@@ -13,7 +13,21 @@
         { "include": "#js-bridge" },
         { "include": "#jsx-return-block" },
         { "include": "#jsx-element" },
+        { "include": "#go-braces" },
         { "include": "source.go" }
+      ]
+    },
+    "go-braces": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "patterns": [
+        { "include": "#go-zone" }
       ]
     },
     "gox-directives": {
