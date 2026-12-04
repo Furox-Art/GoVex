@@ -30,7 +30,10 @@
       }
 
       if (msg.type === "patch") {
-        morphRoot(root, msg.html);
+        const target = msg.target
+          ? root.querySelector(`[data-gox-id="${CSS.escape(msg.target)}"]`) || root
+          : root;
+        morphRoot(target, msg.html);
       } else if (msg.type === "js_exec") {
         runJS(msg.code, msg.vars || {}, false);
       } else if (msg.type === "js_eval") {

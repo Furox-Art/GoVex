@@ -5,6 +5,7 @@ import (
 	"html"
 	"io"
 	"strconv"
+	"sync"
 )
 
 // Component is implemented by every GoX component compiled by Vex.
@@ -18,18 +19,26 @@ type StyledComponent interface {
 }
 
 // JSBridge executes @js(...) expressions on a connected browser client.
-// In Jour 3-4, the WebSocket session implements this interface.
 type JSBridge interface {
 	ExecJS(code string, vars map[string]any)
 	EvalJS(code string, vars map[string]any) (any, error)
 }
 
-// Context holds per-instance reactivity, event dispatch, and @js bridge hooks.
+type childEntry struct {
+	comp     Component
+	propsSig string
+	seen     bool
+}
+
+// Context holds per-instance reactivity, event dispatch, child reconciliation, and @js bridge hooks.
 type Context struct {
 	Bridge   JSBridge
 	OnDirty  func()
 	Handlers map[string]func(args []any)
 	Binders  map[string]func(val string)
+
+	mu       sync.Mutex
+	children map[string]*childEntry
 }
 
 // NewContext creates a new component runtime context.
@@ -37,7 +46,83 @@ func NewContext() *Context {
 	return &Context{
 		Handlers: make(map[string]func(args []any)),
 		Binders:  make(map[string]func(val string)),
+		children: make(map[string]*childEntry),
 	}
+}
+
+// BeginRender marks the start of a render pass so unused child instances can be pruned afterward.
+func (c *Context) BeginRender() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.children {
+		entry.seen = false
+	}
+}
+
+// EndRender prunes child component instances that were not rendered in the latest pass (prevents memory leaks).
+func (c *Context) EndRender() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, entry := range c.children {
+		if !entry.seen {
+			delete(c.children, k)
+		}
+	}
+}
+
+// MountChild reconciles a child component by key and props signature.
+// If an instance already exists at `key` with the same `propsSig`, it is reused (preserving local state
+// and avoiding redundant re-initialization). Otherwise a fresh instance is created via factory.
+func (c *Context) MountChild(key, propsSig string, factory func() Component) Component {
+	if c == nil {
+		return factory()
+	}
+	c.mu.Lock()
+	if c.children == nil {
+		c.children = make(map[string]*childEntry)
+	}
+	if entry, ok := c.children[key]; ok && entry.propsSig == propsSig {
+		entry.seen = true
+		comp := entry.comp
+		c.mu.Unlock()
+		return comp
+	}
+	c.mu.Unlock()
+
+	comp := factory()
+
+	c.mu.Lock()
+	c.children[key] = &childEntry{
+		comp:     comp,
+		propsSig: propsSig,
+		seen:     true,
+	}
+	c.mu.Unlock()
+	return comp
+}
+
+// ChildCount returns the number of currently mounted child component instances (for metrics/tests).
+func (c *Context) ChildCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.children)
+}
+
+// PropsSig builds a deterministic string signature from component prop values.
+func PropsSig(vals ...any) string {
+	if len(vals) == 0 {
+		return ""
+	}
+	return fmt.Sprint(vals...)
 }
 
 // RegisterBinder registers a state setter for an `<input bind={...}>` field.
@@ -45,6 +130,8 @@ func (c *Context) RegisterBinder(name string, setter func(val string)) {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.Binders == nil {
 		c.Binders = make(map[string]func(val string))
 	}
@@ -53,10 +140,12 @@ func (c *Context) RegisterBinder(name string, setter func(val string)) {
 
 // SetBind updates a bound state field from client input.
 func (c *Context) SetBind(name, val string) bool {
-	if c == nil || c.Binders == nil {
+	if c == nil {
 		return false
 	}
+	c.mu.Lock()
 	setter, ok := c.Binders[name]
+	c.mu.Unlock()
 	if !ok {
 		return false
 	}
@@ -79,17 +168,27 @@ func (c *Context) ExecJS(code string, vars map[string]any) {
 }
 
 // EvalJS dispatches a typed @js[T](...) call and waits for the client's response.
+// Browser return values are treated as untrusted input and safely coerced to T (or zero value on mismatch).
 func EvalJS[T any](c *Context, code string, vars map[string]any) T {
 	var zero T
 	if c == nil || c.Bridge == nil {
 		return zero
 	}
 	res, err := c.Bridge.EvalJS(code, vars)
-	if err != nil {
+	if err != nil || res == nil {
 		return zero
 	}
 	if v, ok := res.(T); ok {
 		return v
+	}
+	// Handle JSON number decoding (float64) when Go expects int or int64
+	if f, ok := res.(float64); ok {
+		switch any(zero).(type) {
+		case int:
+			return any(int(f)).(T)
+		case int64:
+			return any(int64(f)).(T)
+		}
 	}
 	return zero
 }
@@ -99,6 +198,8 @@ func (c *Context) RegisterHandler(id string, fn func(args []any)) {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.Handlers == nil {
 		c.Handlers = make(map[string]func(args []any))
 	}
@@ -107,10 +208,12 @@ func (c *Context) RegisterHandler(id string, fn func(args []any)) {
 
 // Dispatch invokes a registered server-side handler and triggers a re-render.
 func (c *Context) Dispatch(id string, args []any) bool {
-	if c == nil || c.Handlers == nil {
+	if c == nil {
 		return false
 	}
+	c.mu.Lock()
 	fn, ok := c.Handlers[id]
+	c.mu.Unlock()
 	if !ok {
 		return false
 	}

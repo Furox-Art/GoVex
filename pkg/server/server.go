@@ -120,11 +120,12 @@ type clientMessage struct {
 }
 
 type serverMessage struct {
-	Type string         `json:"type"`
-	ID   string         `json:"id,omitempty"`
-	HTML string         `json:"html,omitempty"`
-	Code string         `json:"code,omitempty"`
-	Vars map[string]any `json:"vars,omitempty"`
+	Type   string         `json:"type"`
+	ID     string         `json:"id,omitempty"`
+	Target string         `json:"target,omitempty"`
+	HTML   string         `json:"html,omitempty"`
+	Code   string         `json:"code,omitempty"`
+	Vars   map[string]any `json:"vars,omitempty"`
 }
 
 type jsEvalResult struct {
@@ -140,10 +141,16 @@ type wsSession struct {
 	rtCtx     *goxrt.Context
 	comp      goxrt.Component
 	renderMu  sync.Mutex
+	lastHTML  string
 	evalSeq   atomic.Uint64
 	pendingMu sync.Mutex
 	pending   map[string]chan jsEvalResult
 }
+
+const (
+	wsPingInterval = 25 * time.Second
+	wsReadTimeout  = 60 * time.Second
+)
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	ws, err := upgradeWebSocket(w, r)
@@ -172,10 +179,29 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		sess.failAllPending(errors.New("websocket disconnected"))
 	}()
 
+	// Heartbeat goroutine: pings client periodically so dead tabs are reaped cleanly
+	go func() {
+		ticker := time.NewTicker(wsPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := ws.WritePing(); err != nil {
+					cancel()
+					_ = ws.Close()
+					return
+				}
+			}
+		}
+	}()
+
 	// Initial render to bind server-side handlers on this live session
 	sess.pushPatch()
 
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
 		raw, err := ws.ReadText()
 		if err != nil {
 			return
@@ -211,14 +237,24 @@ func (s *wsSession) pushPatch() {
 	s.renderMu.Lock()
 	defer s.renderMu.Unlock()
 
+	s.rtCtx.BeginRender()
 	var buf bytes.Buffer
-	if err := s.comp.Render(&buf); err != nil {
+	err := s.comp.Render(&buf)
+	s.rtCtx.EndRender()
+	if err != nil {
 		log.Printf("gox render error: %v", err)
 		return
 	}
+
+	nextHTML := buf.String()
+	if nextHTML == s.lastHTML {
+		return
+	}
+	s.lastHTML = nextHTML
+
 	s.sendJSON(serverMessage{
 		Type: "patch",
-		HTML: buf.String(),
+		HTML: nextHTML,
 	})
 }
 

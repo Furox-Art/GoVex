@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -138,6 +139,16 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 // WriteText sends a text frame to the client.
 func (ws *wsConn) WriteText(data []byte) error {
 	return ws.writeFrame(0x1, data)
+}
+
+// WritePing sends a WebSocket Ping control frame for heartbeat liveness checks.
+func (ws *wsConn) WritePing() error {
+	return ws.writeFrame(0x9, nil)
+}
+
+// SetReadDeadline sets the read deadline on the underlying network connection.
+func (ws *wsConn) SetReadDeadline(t time.Time) error {
+	return ws.conn.SetReadDeadline(t)
 }
 
 func (ws *wsConn) writeFrame(opcode byte, payload []byte) error {

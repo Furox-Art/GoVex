@@ -272,5 +272,5 @@ L'objectif n'est **pas** de tout construire, mais de prouver le concept avec un 
 
 1. **Support IDE (Priorité #1 après le POC)** : extension VS Code (coloration syntaxique TextMate) + serveur LSP wrappant `gopls` (comme `templ`) pour avoir l'autocomplétion Go dans les `.gox`.
 2. **Sécurité par défaut** : échappement HTML automatique dans `{expr}` (anti-XSS), validation stricte des retours `@js(...)` (traités comme des entrées utilisateur non fiables).
-3. **Gestion de la latence** : garder les interactions purement visuelles en local (`@js(...)`, `bind` buffered) et limiter les allers-retours WebSocket aux vraies actions métier.
-4. **Concurrence & Cycle de vie** : nettoyage automatique des sessions WebSocket/états en RAM lorsqu'un onglet se ferme (TTL + heartbeat).
+3. **Gestion de la latence & Diffing ciblé** : garder les interactions purement visuelles en local (`@js(...)`, `bind` buffered), limiter les allers-retours WebSocket aux vraies actions métier, et passer en V1 d'un patch `#gox-root` complet à un **patch par sous-arbre de composant** (ou diff binaire) pour les grandes pages.
+4. **Concurrence, Cycle de vie & Réconciliation** : nettoyage automatique des sessions WebSocket/états en RAM lorsqu'un onglet se ferme (TTL + heartbeat), et mémorisation des instances de composants enfants par clé/position dans `Context` pour préserver leur `state` local sans ré-exécution inutile à chaque re-render du parent.

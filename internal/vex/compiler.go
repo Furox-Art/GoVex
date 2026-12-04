@@ -106,6 +106,7 @@ type compiler struct {
 	buf             bytes.Buffer
 	usesFmt         bool
 	evtCounter      int
+	childCounter    int
 	boundFields     map[string]bool
 	resolvedImports []resolvedGoxImport
 	compSymbols     map[string]string              // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
@@ -145,6 +146,7 @@ func (c *compiler) compile() ([]byte, error) {
 	for _, comp := range c.file.Components {
 		c.buf.Reset()
 		c.evtCounter = 0
+		c.childCounter = 0
 		c.boundFields = make(map[string]bool)
 		if err := c.emitComponent(comp); err != nil {
 			return nil, err
@@ -315,6 +317,10 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	if c.evtCounter > 0 {
 		c.buf.WriteString("\t\t__evtSeq := 0\n")
 		c.buf.WriteString("\t\t_ = __evtSeq\n")
+	}
+	if c.childCounter > 0 {
+		c.buf.WriteString("\t\t__childSeq := 0\n")
+		c.buf.WriteString("\t\t_ = __childSeq\n")
 	}
 	c.buf.Write(viewBuf.Bytes())
 	c.buf.WriteString("\t\treturn nil\n")
@@ -589,19 +595,36 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 	}
 
 	if ctor != "" {
-		var args []string
-		args = append(args, "ctx")
+		c.childCounter++
+		c.usesFmt = true
+		var propArgs []string
+		keyExpr := ""
 		for _, attr := range el.Attrs {
+			if attr.Name == "key" {
+				if attr.Kind == parser.AttrString {
+					keyExpr = fmt.Sprintf("%q", el.Tag+":"+attr.Value)
+				} else if attr.Kind == parser.AttrExpr {
+					keyExpr = fmt.Sprintf("fmt.Sprintf(%q, %s)", el.Tag+":%v", translateExpr(attr.Value))
+				}
+				continue
+			}
 			switch attr.Kind {
 			case parser.AttrString:
-				args = append(args, fmt.Sprintf("%q", attr.Value))
+				propArgs = append(propArgs, fmt.Sprintf("%q", attr.Value))
 			case parser.AttrExpr:
-				args = append(args, translateExpr(attr.Value))
+				propArgs = append(propArgs, translateExpr(attr.Value))
 			case parser.AttrBool:
-				args = append(args, "true")
+				propArgs = append(propArgs, "true")
 			}
 		}
-		fmt.Fprintf(w, "\t\tif err := %s(%s).Render(w); err != nil { return err }\n", ctor, strings.Join(args, ", "))
+		if keyExpr == "" {
+			w.WriteString("\t\t__childSeq++\n")
+			keyExpr = fmt.Sprintf("fmt.Sprintf(%q, __childSeq)", el.Tag+":#%d")
+		}
+		allArgs := append([]string{"ctx"}, propArgs...)
+		sigExpr := "goxrt.PropsSig(" + strings.Join(propArgs, ", ") + ")"
+		fmt.Fprintf(w, "\t\tif err := ctx.MountChild(%s, %s, func() goxrt.Component { return %s(%s) }).Render(w); err != nil { return err }\n",
+			keyExpr, sigExpr, ctor, strings.Join(allArgs, ", "))
 		return nil
 	}
 
