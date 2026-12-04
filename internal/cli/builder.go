@@ -64,6 +64,17 @@ func NewBuilder(projectDir string) (*Builder, error) {
 // CompileGox scans ProjectDir for `.gox` files and compiles only those whose content changed.
 func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration, err error) {
 	start := time.Now()
+	mf, _ := modfile.Load(b.ProjectDir)
+
+	userMod := ""
+	if userModBytes, readErr := os.ReadFile(filepath.Join(b.ProjectDir, "go.mod")); readErr == nil {
+		userMod, _ = parseUserGoMod(string(userModBytes))
+	}
+	genMod := "__gox_internal__"
+	if b.HasCustomMain && userMod != "" {
+		genMod = userMod
+	}
+
 	err = filepath.WalkDir(b.ProjectDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -91,7 +102,13 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 			return nil
 		}
 
-		if _, err := vex.CompileFile(path, b.GenDir, vex.DefaultOptions()); err != nil {
+		opts := vex.DefaultOptions()
+		opts.ModFile = mf
+		opts.GenModule = genMod
+		opts.UserModule = userMod
+		opts.ProjectDir = b.ProjectDir
+
+		if _, err := vex.CompileFile(path, b.GenDir, opts); err != nil {
 			return err
 		}
 		b.hashes[path] = hash

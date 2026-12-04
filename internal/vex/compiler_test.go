@@ -9,14 +9,80 @@ import (
 	"testing"
 )
 
-func TestCompileTaskBoard(t *testing.T) {
-	srcPath := filepath.Join("..", "..", "examples", "taskboard", "src", "TaskBoard.gox")
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		t.Fatalf("read TaskBoard.gox: %v", err)
-	}
+const taskBoardFixture = `mod tasks
 
-	out, err := CompileSource(string(data), DefaultOptions())
+from "ui" use { Card, Button, Badge }
+from "services" use db
+
+import (
+    "strings"
+)
+
+export component TaskBoard(projectID int) {
+    tasks, err := db.GetTasks(projectID)
+    if err != nil {
+        return <p class="error">Impossible de charger les tâches</p>
+    }
+
+    state items = tasks
+    state input = ""
+
+    onCreate := func() {
+        title := strings.TrimSpace(input)
+        if title == "" {
+            @js(window.alert("Le titre ne peut pas être vide"))
+            return
+        }
+
+        created, err := db.CreateTask(projectID, title)
+        if err != nil {
+            @js(console.error("Erreur:", $err.Error()))
+            return
+        }
+
+        items = append(items, created)
+        input = ""
+    }
+
+    onRename := func(id int, current string) {
+        newTitle := @js[string](window.prompt("Nouveau titre :", $current))
+        if newTitle != "" {
+            db.RenameTask(id, newTitle)
+            @js(navigator.clipboard.writeText($newTitle))
+        }
+    }
+
+    return (
+        <Card title="Tâches du projet">
+            <form onSubmit={onCreate}>
+                <input bind={input} placeholder="Nouvelle tâche..." />
+                <Button type="submit">Ajouter</Button>
+            </form>
+
+            <ul>
+                @go(
+                    for _, item := range items {
+                        <li class={item.Done ? "done" : ""}>
+                            <span>{item.Title}</span>
+                            <Badge label={item.Status} />
+                            <button onClick={() => onRename(item.ID, item.Title)}>
+                                Renommer
+                            </button>
+                        </li>
+                    }
+                )
+            </ul>
+
+            <button onClick={@js(window.scrollTo(0, 0))}>
+                Haut de page
+            </button>
+        </Card>
+    )
+}
+`
+
+func TestCompileTaskBoard(t *testing.T) {
+	out, err := CompileSource(taskBoardFixture, DefaultOptions())
 	if err != nil {
 		t.Fatalf("Vex CompileSource failed: %v", err)
 	}

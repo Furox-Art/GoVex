@@ -1,7 +1,7 @@
 // _mod.gox
 map {
-    root       -> "./core/App.gox"
-    ui         -> "./src/components/ui/"
-    services   -> "./services/"
-    styles     -> "./src/styles/"
+    root     -> "./core/App.gox"
+    ui       -> "./core/components/"
+    services -> "./core/services/"
+    styles   -> "./core/styles/"
 }

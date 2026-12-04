@@ -1,0 +1,15 @@
+mod ui
+
+export component Header(title string, subtitle string) {
+    return (
+        <header class="topbar">
+            <div class="brand">
+                <h1>{title}</h1>
+                <p>{subtitle}</p>
+            </div>
+            <button class="btn btn-ghost" onClick={@js(document.body.classList.toggle("dark"))}>
+                🌓 Thème
+            </button>
+        </header>
+    )
+}

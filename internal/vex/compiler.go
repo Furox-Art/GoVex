@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
 )
 
@@ -22,6 +23,14 @@ type Options struct {
 	Format bool
 	// SourceDir is the directory of the .gox file (used to resolve relative `.css` imports).
 	SourceDir string
+	// ModFile is the optional parsed `_mod.gox` / `_mods.gox` for resolving `from "..." use ...`.
+	ModFile *modfile.ModFile
+	// GenModule is the Go module path prefix for generated `.gox` packages (e.g. "__gox_internal__").
+	GenModule string
+	// UserModule is the user's root `go.mod` module path (for resolving Go packages in `from "..." use ...`).
+	UserModule string
+	// ProjectDir is the root directory of the GoX project.
+	ProjectDir string
 }
 
 // DefaultOptions returns the default Vex compiler options.
@@ -86,18 +95,30 @@ func CompileFile(srcPath, outDir string, opts Options) (string, error) {
 }
 
 type compiler struct {
-	file        *parser.File
-	opts        Options
-	buf         bytes.Buffer
-	usesFmt     bool
-	evtCounter  int
-	boundFields map[string]bool
+	file            *parser.File
+	opts            Options
+	buf             bytes.Buffer
+	usesFmt         bool
+	evtCounter      int
+	boundFields     map[string]bool
+	resolvedImports []resolvedGoxImport
+	compSymbols     map[string]string // JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+}
+
+type resolvedGoxImport struct {
+	Alias string
+	Path  string
 }
 
 func (c *compiler) compile() ([]byte, error) {
 	pkgName := c.file.Module
 	if c.opts.PackageName != "" {
 		pkgName = c.opts.PackageName
+	}
+
+	c.compSymbols = make(map[string]string)
+	if err := c.resolveGoxImports(); err != nil {
+		return nil, err
 	}
 
 	// Render components into a body buffer first so we know which stdlib imports are needed (e.g. fmt).
@@ -146,6 +167,19 @@ func (c *compiler) emitImports() {
 
 	fmt.Fprintf(&c.buf, "\tgoxrt %q\n", RuntimeImportPath)
 	seen[RuntimeImportPath] = true
+
+	for _, imp := range c.resolvedImports {
+		key := imp.Alias + "|" + imp.Path
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if imp.Alias != "" {
+			fmt.Fprintf(&c.buf, "\t%s %q\n", imp.Alias, imp.Path)
+		} else {
+			fmt.Fprintf(&c.buf, "\t%q\n", imp.Path)
+		}
+	}
 
 	for _, imp := range c.file.GoImports {
 		resolvedPath := resolveBuiltinImport(imp.Path)
@@ -505,10 +539,27 @@ func (c *compiler) emitElement(w *bytes.Buffer, el *parser.ElementNode) error {
 	return nil
 }
 
-// emitChildComponent renders a child GoX component tag like `<Card title="...">...</Card>`.
-// For the POC, it emits a semantic wrapper element `<div data-gox-component="Card" ...>` or
-// delegates if children exist so generated code stays self-contained until cross-file linking.
+// emitChildComponent renders a child GoX component tag like `<Header title="..." />`.
+// If the component was imported via `from "..." use { Header }`, emits a real Go component call;
+// otherwise falls back to a semantic wrapper `<div data-gox-component="...">`.
 func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) error {
+	if ctor, ok := c.compSymbols[el.Tag]; ok {
+		var args []string
+		args = append(args, "ctx")
+		for _, attr := range el.Attrs {
+			switch attr.Kind {
+			case parser.AttrString:
+				args = append(args, fmt.Sprintf("%q", attr.Value))
+			case parser.AttrExpr:
+				args = append(args, translateExpr(attr.Value))
+			case parser.AttrBool:
+				args = append(args, "true")
+			}
+		}
+		fmt.Fprintf(w, "\t\tif err := %s(%s).Render(w); err != nil { return err }\n", ctor, strings.Join(args, ", "))
+		return nil
+	}
+
 	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", fmt.Sprintf(`<div data-gox-component=%q`, el.Tag))
 	for _, attr := range el.Attrs {
 		if err := c.emitAttr(w, attr); err != nil {
@@ -523,6 +574,76 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 	}
 	w.WriteString("\t\tif _, err := io.WriteString(w, \"</div>\"); err != nil { return err }\n")
 	return nil
+}
+
+// resolveGoxImports resolves `from "..." use ...` declarations using ModFile.
+func (c *compiler) resolveGoxImports() error {
+	if c.opts.ModFile == nil || len(c.file.GoxImports) == 0 {
+		return nil
+	}
+	for _, imp := range c.file.GoxImports {
+		targetPath, err := c.opts.ModFile.Resolve(imp.From)
+		if err != nil {
+			return fmt.Errorf("vex resolve %q: %w", imp.From, err)
+		}
+
+		// Inspect target directory to see if it holds .gox components or pure .go packages
+		goxPkg, hasGox := detectGoxDirPackage(targetPath)
+		if hasGox && c.opts.GenModule != "" {
+			pkgAlias := goxPkg
+			importPath := c.opts.GenModule + "/gen/" + goxPkg
+			c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+				Alias: pkgAlias,
+				Path:  importPath,
+			})
+			for _, item := range imp.Items {
+				localName := item.Name
+				if item.Alias != "" {
+					localName = item.Alias
+				}
+				c.compSymbols[localName] = pkgAlias + ".New" + item.Name
+			}
+			continue
+		}
+
+		// Pure Go package inside the user's module (e.g. `from "services" use store`)
+		if c.opts.UserModule != "" && c.opts.ProjectDir != "" {
+			if rel, err := filepath.Rel(c.opts.ProjectDir, targetPath); err == nil && !strings.HasPrefix(rel, "..") {
+				importPath := c.opts.UserModule + "/" + filepath.ToSlash(rel)
+				for _, item := range imp.Items {
+					alias := item.Name
+					if item.Alias != "" {
+						alias = item.Alias
+					}
+					c.resolvedImports = append(c.resolvedImports, resolvedGoxImport{
+						Alias: alias,
+						Path:  importPath,
+					})
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func detectGoxDirPackage(dir string) (string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if f, err := parser.Parse(string(data)); err == nil && f.Module != "" {
+			return f.Module, true
+		}
+	}
+	return "", false
 }
 
 func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
