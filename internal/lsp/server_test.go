@@ -86,3 +86,38 @@ export component Header() { return <h1 /> }
 		t.Errorf("expected completion item 'Header' from ui module, got:\n%s", out)
 	}
 }
+
+func TestGoTypecheckErrorMapping(t *testing.T) {
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	_ = os.MkdirAll(coreDir, 0o755)
+
+	src := `mod App
+
+import("fmt")
+
+export component App() {
+    msg := error.Sprintf("Hello %s", "GoX")
+    return (
+        <div><h1>{msg}</h1></div>
+    )
+}
+`
+	appPath := filepath.Join(coreDir, "App.gox")
+	_ = os.WriteFile(appPath, []byte(src), 0o644)
+
+	diags := typecheckGoInProject(appPath, src)
+	if len(diags) == 0 {
+		t.Fatalf("expected Go compiler diagnostics for error.Sprintf, got none")
+	}
+
+	foundSprintf := false
+	for _, d := range diags {
+		if strings.Contains(d.Message, "Sprintf") && d.Line == 6 {
+			foundSprintf = true
+		}
+	}
+	if !foundSprintf {
+		t.Errorf("expected error.Sprintf diagnostic mapped to line 6, got: %+v", diags)
+	}
+}

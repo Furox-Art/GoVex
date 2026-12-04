@@ -379,3 +379,4 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 	}
 	return comp
 }
+ 

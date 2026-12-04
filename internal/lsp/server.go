@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/newoxanamerym/GoX/internal/cli"
 	"github.com/newoxanamerym/GoX/internal/diag"
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
@@ -97,7 +99,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			s.docs[p.TextDocument.URI] = p.TextDocument.Text
-			s.publishDiagnostics(p.TextDocument.URI, p.TextDocument.Text)
+			s.publishDiagnostics(p.TextDocument.URI, p.TextDocument.Text, true)
 		}
 
 	case "textDocument/didChange":
@@ -112,7 +114,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		if json.Unmarshal(msg.Params, &p) == nil && len(p.ContentChanges) > 0 {
 			text := p.ContentChanges[len(p.ContentChanges)-1].Text
 			s.docs[p.TextDocument.URI] = text
-			s.publishDiagnostics(p.TextDocument.URI, text)
+			s.publishDiagnostics(p.TextDocument.URI, text, false)
 		}
 
 	case "textDocument/didSave":
@@ -123,7 +125,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			if text, ok := s.docs[p.TextDocument.URI]; ok {
-				s.publishDiagnostics(p.TextDocument.URI, text)
+				s.publishDiagnostics(p.TextDocument.URI, text, true)
 			}
 		}
 
@@ -166,8 +168,12 @@ type lspPosition struct {
 	Character int `json:"character"`
 }
 
-func (s *Server) publishDiagnostics(uri, text string) {
-	diags := ValidateDocument(uriToPath(uri), text)
+func (s *Server) publishDiagnostics(uri, text string, runGoCheck bool) {
+	filePath := uriToPath(uri)
+	diags := ValidateDocument(filePath, text)
+	if len(diags) == 0 && runGoCheck && filePath != "" && !modfile.IsModFile(filepath.Base(filePath)) {
+		diags = append(diags, typecheckGoInProject(filePath, text)...)
+	}
 	lspDiags := make([]lspDiagnostic, 0, len(diags))
 	for _, d := range diags {
 		line := d.Line - 1
@@ -404,6 +410,136 @@ func extractLineFromErr(msg string) int {
 		}
 		if n, err := strconv.Atoi(rest[:end]); err == nil && n > 0 {
 			return n
+		}
+	}
+	return 1
+}
+
+// typecheckGoInProject compiles the project's .gox workspace and maps any Go compiler type errors
+// back to the corresponding line in the open .gox file.
+func typecheckGoInProject(filePath, goxText string) diag.List {
+	projDir := findProjectRoot(filepath.Dir(filePath))
+	if projDir == "" {
+		return nil
+	}
+	b, err := cli.NewBuilder(projDir)
+	if err != nil {
+		return nil
+	}
+	if _, _, _, err := b.CompileGox(); err != nil {
+		return nil
+	}
+
+	buildDir := b.ProjectDir
+	if !b.HasCustomMain {
+		// Ensure .gox/go.mod and .gox/main.go exist by running a dry build check
+		if _, err := b.Build(os.DevNull, true); err != nil {
+			return parseGoCompilerErrors(err.Error(), filePath, goxText, b.GenDir)
+		}
+		return nil
+	}
+
+	cmd := exec.Command("go", "build", "-o", os.DevNull, ".")
+	cmd.Dir = buildDir
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	return parseGoCompilerErrors(string(out), filePath, goxText, b.GenDir)
+}
+
+func findProjectRoot(startDir string) string {
+	dir, err := filepath.Abs(startDir)
+	if err != nil {
+		return ""
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "core", "App.gox")); err == nil {
+			return dir
+		}
+		if _, err := os.Stat(filepath.Join(dir, modfile.FileName)); err == nil {
+			return dir
+		}
+		if _, err := os.Stat(filepath.Join(dir, modfile.AltFileName)); err == nil {
+			return dir
+		}
+		if _, err := os.Stat(filepath.Join(dir, "main.go")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// parseGoCompilerErrors parses lines like `gen/App/app_gox.go:28:12: error.Sprintf undefined ...`
+// and maps the generated Go line back to the matching line in the user's .gox file.
+func parseGoCompilerErrors(output, goxFilePath, goxText, genDir string) diag.List {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(goxFilePath), ".gox")) + "_gox.go"
+	goxLines := strings.Split(goxText, "\n")
+
+	var out diag.List
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.Contains(line, base+":") {
+			continue
+		}
+		// Format: <relpath>:<line>:<col>: <message>
+		parts := strings.SplitN(line, ":", 4)
+		if len(parts) < 4 {
+			continue
+		}
+		genLineNum, err := strconv.Atoi(parts[1])
+		if err != nil {
+			continue
+		}
+		msg := strings.TrimSpace(parts[3])
+
+		// Try to read the generated file to locate the exact matching source line in .gox
+		genFile := filepath.Join(filepath.Dir(genDir), parts[0])
+		if _, statErr := os.Stat(genFile); statErr != nil {
+			genFile = filepath.Join(genDir, strings.TrimPrefix(parts[0], "gen/"))
+		}
+		mappedLine := mapGenLineToGoxLine(genFile, genLineNum, goxLines)
+		out = append(out, diag.Diagnostic{
+			File:     filepath.Base(goxFilePath),
+			Line:     mappedLine,
+			Col:      1,
+			Code:     "GO",
+			Severity: diag.Error,
+			Message:  msg,
+		})
+	}
+	return out
+}
+
+func mapGenLineToGoxLine(genFile string, genLineNum int, goxLines []string) int {
+	data, err := os.ReadFile(genFile)
+	if err != nil {
+		return 1
+	}
+	genLines := strings.Split(string(data), "\n")
+	if genLineNum < 1 || genLineNum > len(genLines) {
+		return 1
+	}
+	needle := strings.TrimSpace(genLines[genLineNum-1])
+	if needle == "" {
+		return 1
+	}
+	for i, gl := range goxLines {
+		if strings.TrimSpace(gl) == needle {
+			return i + 1
+		}
+	}
+	// Fallback: partial match (e.g. rewritten import path `"github.com/.../pkg/styles"`)
+	for i, gl := range goxLines {
+		if strings.Contains(needle, "pkg/styles") && strings.Contains(gl, "styles") {
+			return i + 1
+		}
+		if len(needle) > 6 && strings.Contains(gl, needle[:min(len(needle), 16)]) {
+			return i + 1
 		}
 	}
 	return 1
