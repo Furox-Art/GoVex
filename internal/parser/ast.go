@@ -135,21 +135,17 @@ type ExprNode struct {
 
 func (*ExprNode) nodeKind() string { return "expr" }
 
-// ForNode represents a Go `for ... { ... }` loop inside JSX.
-type ForNode struct {
-	Header   string // Everything between `for` and `{`, e.g. `_, item := range items`
-	Children []Node
+// GoBlockNode represents `@go(...)` inside HTML/JSX, allowing arbitrary native Go code
+// (for, if/else, switch, local vars) interleaved with HTML/JSX elements.
+type GoBlockNode struct {
+	Segments []GoSegment
 	Line     int
 }
 
-func (*ForNode) nodeKind() string { return "for" }
+func (*GoBlockNode) nodeKind() string { return "goblock" }
 
-// IfNode represents a Go `if ... { ... } [else { ... }]` inside JSX.
-type IfNode struct {
-	Condition string
-	Then      []Node
-	Else      []Node
-	Line      int
+// GoSegment is either a chunk of raw Go code or an embedded HTML/JSX ElementNode inside `@go(...)`.
+type GoSegment struct {
+	Code    string       // Non-empty when this segment is raw Go code
+	Element *ElementNode // Non-nil when this segment is an embedded HTML/JSX element
 }
-
-func (*IfNode) nodeKind() string { return "if" }

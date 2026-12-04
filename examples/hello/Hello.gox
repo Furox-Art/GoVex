@@ -57,7 +57,7 @@ export component HelloApp() {
 
     // Style Go typé façon Flutter (via pkg/styles)
     badgeStyle := styles.Style{
-        FontSize:   styles.UNKNOWNRem(1.5),
+        FontSize:   styles.Rem(1.5),
         FontWeight: "700",
         MinWidth:   styles.Px(40),
         TextAlign:  "center",

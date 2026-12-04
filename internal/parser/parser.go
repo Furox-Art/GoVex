@@ -694,24 +694,41 @@ func (p *parser) parseChildren(closingTag string) ([]Node, error) {
 			continue
 		}
 
-		// Expression interpolation {expr}
+		// Embedded Go block: @go(...)
+		if strings.HasPrefix(p.src[p.pos:], "@go") {
+			gb, err := p.parseGoBlock()
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, gb)
+			continue
+		}
+
+		// Expression interpolation {expr} or {@go(...)}
 		if p.peek() == '{' {
 			line := p.line
 			p.advance()
+			savedPos, savedLine := p.pos, p.line
+			p.skipWhitespaceAndComments()
+			if strings.HasPrefix(p.src[p.pos:], "@go") {
+				gb, err := p.parseGoBlock()
+				if err != nil {
+					return nil, err
+				}
+				p.skipWhitespaceAndComments()
+				if !p.consume('}') {
+					return nil, p.errf("expected '}' after {@go(...)}")
+				}
+				children = append(children, gb)
+				continue
+			}
+			p.pos, p.line = savedPos, savedLine
 			expr := strings.TrimSpace(p.readUntilMatching('{', '}'))
 			children = append(children, &ExprNode{Expr: expr, Line: line})
 			continue
 		}
 
-		// Check if the next non-whitespace token is a Go control-flow block (`for ... {` or `if ... {`)
-		if node, ok, err := p.tryParseJSXControlFlow(); err != nil {
-			return nil, err
-		} else if ok {
-			children = append(children, node)
-			continue
-		}
-
-		// Literal text until '<', '{', or '}' (when inside a block)
+		// Literal text until '<', '{', '@go', or '}' (when inside a block)
 		line := p.line
 		text := p.readJSXText(closingTag == "")
 		trimmed := strings.TrimSpace(text)
@@ -726,94 +743,126 @@ func (p *parser) parseChildren(closingTag string) ([]Node, error) {
 	return nil, p.errf("unclosed control flow block: missing '}'")
 }
 
-func (p *parser) tryParseJSXControlFlow() (Node, bool, error) {
-	savedPos, savedLine := p.pos, p.line
-	p.skipWhitespaceAndComments()
-
-	kw := p.peekIdent()
-	if kw != "for" && kw != "if" {
-		p.pos, p.line = savedPos, savedLine
-		return nil, false, nil
-	}
-
-	// Verify it's actually a Go `for ... {` or `if ... {` header on this line (not plain text like "for more info")
+// parseGoBlock parses `@go(...)` inside HTML/JSX.
+// Inside `@go(...)`, arbitrary Go code is preserved verbatim and any embedded `<Tag>...</Tag>`
+// is parsed as an ElementNode segment.
+func (p *parser) parseGoBlock() (*GoBlockNode, error) {
 	line := p.line
-	p.readIdent() // consume keyword
-	if !p.peekIsHorizontalSpace() {
-		p.pos, p.line = savedPos, savedLine
-		return nil, false, nil
+	if !p.consumeString("@go") {
+		return nil, p.errf("expected '@go'")
+	}
+	p.skipHorizontalSpace()
+	if !p.consume('(') {
+		return nil, p.errf("expected '(' after '@go'")
 	}
 
-	header, foundBrace := p.readControlHeader()
-	if !foundBrace {
-		p.pos, p.line = savedPos, savedLine
-		return nil, false, nil
-	}
+	gb := &GoBlockNode{Line: line}
+	var codeBuf strings.Builder
+	parenDepth := 1
 
-	body, err := p.parseChildren("")
-	if err != nil {
-		return nil, false, err
-	}
-
-	if kw == "for" {
-		return &ForNode{
-			Header:   strings.TrimSpace(header),
-			Children: body,
-			Line:     line,
-		}, true, nil
-	}
-
-	ifNode := &IfNode{
-		Condition: strings.TrimSpace(header),
-		Then:      body,
-		Line:      line,
-	}
-
-	// Optional `else { ... }`
-	afterThenPos, afterThenLine := p.pos, p.line
-	p.skipWhitespaceAndComments()
-	if p.peekIdent() == "else" {
-		p.readIdent()
-		p.skipWhitespaceAndComments()
-		if p.consume('{') {
-			elseBody, err := p.parseChildren("")
-			if err != nil {
-				return nil, false, err
-			}
-			ifNode.Else = elseBody
-		} else {
-			p.pos, p.line = afterThenPos, afterThenLine
+	flushCode := func() {
+		if codeBuf.Len() > 0 {
+			gb.Segments = append(gb.Segments, GoSegment{Code: codeBuf.String()})
+			codeBuf.Reset()
 		}
-	} else {
-		p.pos, p.line = afterThenPos, afterThenLine
 	}
 
-	return ifNode, true, nil
-}
-
-// readControlHeader reads until `{` on the same line (ignoring `{` inside strings).
-func (p *parser) readControlHeader() (string, bool) {
-	var b strings.Builder
 	for !p.eof() {
 		ch := p.peek()
-		if ch == '\n' || ch == '<' {
-			return "", false
+
+		// Preserve Go comments
+		if strings.HasPrefix(p.src[p.pos:], "//") {
+			start := p.pos
+			for !p.eof() && p.peek() != '\n' {
+				p.advance()
+			}
+			codeBuf.WriteString(p.src[start:p.pos])
+			continue
 		}
-		if ch == '{' {
+		if strings.HasPrefix(p.src[p.pos:], "/*") {
+			start := p.pos
 			p.advance()
-			return b.String(), true
+			p.advance()
+			for !p.eof() && !strings.HasPrefix(p.src[p.pos:], "*/") {
+				p.advance()
+			}
+			if !p.eof() {
+				p.advance()
+				p.advance()
+			}
+			codeBuf.WriteString(p.src[start:p.pos])
+			continue
 		}
+
+		// Preserve Go string/rune literals
 		if ch == '"' || ch == '\'' || ch == '`' {
 			lit, err := p.readRawGoLiteral()
 			if err != nil {
-				return "", false
+				return nil, err
 			}
-			b.WriteString(lit)
+			codeBuf.WriteString(lit)
 			continue
 		}
-		b.WriteByte(p.advance())
+
+		if ch == '(' {
+			parenDepth++
+			codeBuf.WriteByte(p.advance())
+			continue
+		}
+		if ch == ')' {
+			parenDepth--
+			p.advance()
+			if parenDepth == 0 {
+				flushCode()
+				return gb, nil
+			}
+			codeBuf.WriteByte(')')
+			continue
+		}
+
+		// Detect embedded JSX element `<Tag...>` vs Go `<` comparison operator:
+		// A JSX element starts with `<` followed immediately by an ASCII letter,
+		// and is preceded by whitespace/start/`{`/`(`/`:`/`;` (not an identifier, number, `)`, `]`).
+		if ch == '<' && p.looksLikeJSXStart(codeBuf.String()) {
+			flushCode()
+			el, err := p.parseElement()
+			if err != nil {
+				return nil, err
+			}
+			gb.Segments = append(gb.Segments, GoSegment{Element: el})
+			continue
+		}
+
+		codeBuf.WriteByte(p.advance())
 	}
-	return "", false
+
+	return nil, p.errf("unterminated @go(...) block: missing ')'")
+}
+
+// looksLikeJSXStart distinguishes `<li ...>` from Go comparisons like `i < n` or channel `<-`.
+func (p *parser) looksLikeJSXStart(precedingCode string) bool {
+	if p.pos+1 >= len(p.src) {
+		return false
+	}
+	next := p.src[p.pos+1]
+	if !((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')) {
+		return false
+	}
+	// If preceded by a newline (new statement line), `<Tag` is a JSX element (not a Go `<` comparison).
+	trailingWS := precedingCode[len(strings.TrimRight(precedingCode, " \t\r\n")):]
+	if strings.Contains(trailingWS, "\n") {
+		return true
+	}
+	trimmed := strings.TrimRight(precedingCode, " \t\r\n")
+	if trimmed == "" {
+		return true
+	}
+	last := trimmed[len(trimmed)-1]
+	switch last {
+	case '{', '}', ';', ':', '(', ',':
+		return true
+	}
+	return false
 }
 
 func (p *parser) readJSXText(stopAtRightBrace bool) string {
@@ -823,12 +872,10 @@ func (p *parser) readJSXText(stopAtRightBrace bool) string {
 		if ch == '<' || ch == '{' {
 			break
 		}
-		if stopAtRightBrace && ch == '}' {
+		if ch == '@' && strings.HasPrefix(p.src[p.pos:], "@go") {
 			break
 		}
-		if ch == '\n' {
-			// Stop after newline so next line can be tested for `for`/`if` control flow
-			p.advance()
+		if stopAtRightBrace && ch == '}' {
 			break
 		}
 		p.advance()

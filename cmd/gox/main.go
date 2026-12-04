@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
+	"github.com/newoxanamerym/GoX/internal/cli"
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
 	"github.com/newoxanamerym/GoX/internal/vex"
@@ -18,6 +20,50 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "dev":
+		dir := "."
+		port := 3000
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "--port", "-p":
+				if i+1 < len(os.Args) {
+					if p, err := strconv.Atoi(os.Args[i+1]); err == nil {
+						port = p
+					}
+					i++
+				}
+			default:
+				if dir == "." {
+					dir = os.Args[i]
+				}
+			}
+		}
+		if err := cli.RunDev(cli.DevOptions{ProjectDir: dir, Port: port}); err != nil {
+			fmt.Fprintf(os.Stderr, "gox dev error: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "build":
+		dir := "."
+		outBin := ""
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "-o", "--out":
+				if i+1 < len(os.Args) {
+					outBin = os.Args[i+1]
+					i++
+				}
+			default:
+				if dir == "." {
+					dir = os.Args[i]
+				}
+			}
+		}
+		if err := runBuild(dir, outBin); err != nil {
+			fmt.Fprintf(os.Stderr, "gox build error: %v\n", err)
+			os.Exit(1)
+		}
+
 	case "parse":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: gox parse <file.gox> [--json]")
@@ -65,8 +111,33 @@ func printUsage() {
 	fmt.Println(`GoX — Framework Web Fullstack Go-First (Compiler: Vex)
 
 Usage:
+  gox dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
+  gox build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
   gox parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
-  gox compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex (default: .gox/gen)`)
+  gox compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex`)
+}
+
+func runBuild(dir, outBin string) error {
+	b, err := cli.NewBuilder(dir)
+	if err != nil {
+		return err
+	}
+	if outBin == "" {
+		name := filepath.Base(b.ProjectDir)
+		outBin = filepath.Join("dist", name)
+	}
+	stats, err := b.Build(outBin, false)
+	if err != nil {
+		return err
+	}
+	info, _ := os.Stat(stats.OutputPath)
+	sizeMB := float64(0)
+	if info != nil {
+		sizeMB = float64(info.Size()) / (1024 * 1024)
+	}
+	fmt.Printf("✓ Built %s (%.2f MB) — Vex: %d file(s) in %dms, Go: %dms\n",
+		stats.OutputPath, sizeMB, stats.GoxCompiled, stats.VexTime.Milliseconds(), stats.GoBuildTime.Milliseconds())
+	return nil
 }
 
 func runCompile(filePath, outDir string, toStdout bool) error {

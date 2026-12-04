@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,7 +49,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListenAndServe starts the GoX HTTP/WebSocket server.
+// If GOX_ADDR is set (e.g. by `gox dev`), it overrides addr.
 func (a *App) ListenAndServe(addr string) error {
+	if envAddr := os.Getenv("GOX_ADDR"); envAddr != "" {
+		addr = envAddr
+	}
 	log.Printf("GoX server listening on http://localhost%s", addr)
 	return http.ListenAndServe(addr, a)
 }

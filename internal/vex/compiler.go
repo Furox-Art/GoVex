@@ -443,31 +443,19 @@ func (c *compiler) emitView(w *bytes.Buffer, node parser.Node) error {
 		expr := translateExpr(n.Expr)
 		fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(w, %s); err != nil { return err }\n", expr)
 		return nil
-	case *parser.ForNode:
-		fmt.Fprintf(w, "\t\tfor %s {\n", n.Header)
-		for _, ch := range n.Children {
-			if err := c.emitView(w, ch); err != nil {
-				return err
-			}
-		}
-		w.WriteString("\t\t}\n")
-		return nil
-	case *parser.IfNode:
-		fmt.Fprintf(w, "\t\tif %s {\n", n.Condition)
-		for _, ch := range n.Then {
-			if err := c.emitView(w, ch); err != nil {
-				return err
-			}
-		}
-		if len(n.Else) > 0 {
-			w.WriteString("\t\t} else {\n")
-			for _, ch := range n.Else {
-				if err := c.emitView(w, ch); err != nil {
+	case *parser.GoBlockNode:
+		for _, seg := range n.Segments {
+			if seg.Element != nil {
+				if err := c.emitElement(w, seg.Element); err != nil {
 					return err
+				}
+			} else if seg.Code != "" {
+				w.WriteString(seg.Code)
+				if !strings.HasSuffix(seg.Code, "\n") {
+					w.WriteByte('\n')
 				}
 			}
 		}
-		w.WriteString("\t\t}\n")
 		return nil
 	default:
 		return fmt.Errorf("vex: unsupported AST node %T", node)

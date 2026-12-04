@@ -5,13 +5,20 @@
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   let ws = null;
-  let retryDelay = 300;
+  let retryDelay = 150;
+  let hasConnectedOnce = false;
 
   function connect() {
     ws = new WebSocket(`${proto}//${location.host}/_gox/ws`);
 
     ws.onopen = () => {
-      retryDelay = 300;
+      retryDelay = 150;
+      if (hasConnectedOnce) {
+        // Server restarted (e.g. gox dev binary swap) — reload cleanly for fresh CSS + state
+        location.reload();
+        return;
+      }
+      hasConnectedOnce = true;
     };
 
     ws.onmessage = async (ev) => {
