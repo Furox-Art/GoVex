@@ -1,0 +1,161 @@
+// GoX Micro-Runtime (~3 KB) — WebSocket bridge, buffered bind, @js exec/eval & DOM morphing
+(() => {
+  const root = document.getElementById("gox-root");
+  if (!root) return;
+
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  let ws = null;
+  let retryDelay = 300;
+
+  function connect() {
+    ws = new WebSocket(`${proto}//${location.host}/_gox/ws`);
+
+    ws.onopen = () => {
+      retryDelay = 300;
+    };
+
+    ws.onmessage = async (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (msg.type === "patch") {
+        morphRoot(root, msg.html);
+      } else if (msg.type === "js_exec") {
+        runJS(msg.code, msg.vars || {}, false);
+      } else if (msg.type === "js_eval") {
+        try {
+          const val = await runJS(msg.code, msg.vars || {}, true);
+          send({ type: "js_result", id: msg.id, value: val ?? null });
+        } catch (err) {
+          send({ type: "js_result", id: msg.id, error: String(err) });
+        }
+      }
+    };
+
+    ws.onclose = () => {
+      setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 1.5, 4000);
+    };
+  }
+
+  function send(payload) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  // Safely evaluates @js(...) by replacing $var references with __v["var"] lookups
+  function runJS(code, vars, wantReturn) {
+    const transformed = code.replace(
+      /\$([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*(?:\(\))?)/g,
+      (_, name) => `__v[${JSON.stringify(name)}]`
+    );
+    const body = wantReturn ? `return (${transformed});` : `${transformed};`;
+    const fn = new Function("__v", body);
+    return fn(vars);
+  }
+
+  // Collect all buffered [data-gox-bind] values
+  function collectBinds(scope) {
+    const binds = {};
+    scope.querySelectorAll("[data-gox-bind]").forEach((el) => {
+      const key = el.getAttribute("data-gox-bind");
+      if (!key) return;
+      binds[key] = el.type === "checkbox" ? String(el.checked) : el.value;
+    });
+    return binds;
+  }
+
+  // Delegated click handler (client-only @js + server events)
+  root.addEventListener("click", (e) => {
+    const jsTarget = e.target.closest("[data-gox-js-click]");
+    if (jsTarget && root.contains(jsTarget)) {
+      runJS(jsTarget.getAttribute("data-gox-js-click"), {}, false);
+    }
+
+    const srvTarget = e.target.closest("[data-gox-on-click]");
+    if (srvTarget && root.contains(srvTarget)) {
+      const id = srvTarget.getAttribute("data-gox-on-click");
+      send({ type: "event", id, binds: collectBinds(root) });
+    }
+  });
+
+  // Delegated form submit handler
+  root.addEventListener("submit", (e) => {
+    const form = e.target.closest("[data-gox-on-submit]");
+    if (!form || !root.contains(form)) return;
+    e.preventDefault();
+    const id = form.getAttribute("data-gox-on-submit");
+    send({ type: "event", id, binds: collectBinds(root) });
+  });
+
+  // Lightweight DOM morphing (preserves focus & unchanged nodes)
+  function morphRoot(container, html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html.trim();
+    morphChildren(container, tpl.content);
+  }
+
+  function morphChildren(fromParent, toParent) {
+    const fromNodes = Array.from(fromParent.childNodes);
+    const toNodes = Array.from(toParent.childNodes);
+    const max = Math.max(fromNodes.length, toNodes.length);
+
+    for (let i = 0; i < max; i++) {
+      const cur = fromNodes[i];
+      const next = toNodes[i];
+
+      if (!cur && next) {
+        fromParent.appendChild(next.cloneNode(true));
+      } else if (cur && !next) {
+        fromParent.removeChild(cur);
+      } else if (cur && next) {
+        morphNode(cur, next);
+      }
+    }
+  }
+
+  function morphNode(cur, next) {
+    if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
+      cur.parentNode.replaceChild(next.cloneNode(true), cur);
+      return;
+    }
+
+    if (cur.nodeType === Node.TEXT_NODE) {
+      if (cur.textContent !== next.textContent) {
+        cur.textContent = next.textContent;
+      }
+      return;
+    }
+
+    if (cur.nodeType === Node.ELEMENT_NODE) {
+      // Sync attributes
+      for (const attr of Array.from(next.attributes)) {
+        if (cur.getAttribute(attr.name) !== attr.value) {
+          cur.setAttribute(attr.name, attr.value);
+        }
+      }
+      for (const attr of Array.from(cur.attributes)) {
+        if (!next.hasAttribute(attr.name)) {
+          cur.removeAttribute(attr.name);
+        }
+      }
+
+      // Keep form input values synced with server state
+      if (cur.tagName === "INPUT" || cur.tagName === "TEXTAREA") {
+        const nextVal = next.getAttribute("value") ?? "";
+        if (cur.value !== nextVal) {
+          cur.value = nextVal;
+        }
+      }
+
+      morphChildren(cur, next);
+    }
+  }
+
+  connect();
+})();

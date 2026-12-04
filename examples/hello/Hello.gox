@@ -1,0 +1,76 @@
+mod hello
+
+import (
+    "strings"
+)
+
+export component HelloApp() {
+    state count = 0
+    state name = "GoX"
+    state input = ""
+    state messages = []string{"Bienvenue dans GoX + Vex !"}
+
+    onInc := func() {
+        count++
+    }
+
+    onDec := func() {
+        count--
+    }
+
+    onAddMessage := func() {
+        msg := strings.TrimSpace(input)
+        if msg == "" {
+            @js(window.alert("Écris un message d'abord !"))
+            return
+        }
+        messages = append(messages, msg)
+        input = ""
+    }
+
+    onRename := func() {
+        next := @js[string](window.prompt("Comment tu t'appelles ?", $name))
+        if strings.TrimSpace(next) != "" {
+            name = strings.TrimSpace(next)
+        }
+    }
+
+    return (
+        <main class="container">
+            <h1>Hello, {name} !</h1>
+            <p class="subtitle">1 binaire Go, zéro Node.js, compilé par Vex.</p>
+
+            <section class="card">
+                <h2>Compteur réactif (Go)</h2>
+                <div class="row">
+                    <button onClick={onDec}>-1</button>
+                    <span class="badge">{count}</span>
+                    <button onClick={onInc}>+1</button>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2>Pont Go ↔ Navigateur (@js)</h2>
+                <div class="row">
+                    <button onClick={onRename}>Changer mon nom (@js prompt)</button>
+                    <button onClick={@js(document.body.classList.toggle("dark"))}>
+                        Toggle Dark Mode (100% client)
+                    </button>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2>Messages (bind buffered + boucle for Go)</h2>
+                <form onSubmit={onAddMessage} class="row">
+                    <input bind={input} placeholder="Écris un message..." />
+                    <button type="submit">Envoyer</button>
+                </form>
+                <ul>
+                    for _, m := range messages {
+                        <li>{m}</li>
+                    }
+                </ul>
+            </section>
+        </main>
+    )
+}

@@ -1,0 +1,278 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
+)
+
+//go:embed client.js
+var clientJS []byte
+
+// ComponentFactory creates a fresh component instance bound to a runtime Context.
+type ComponentFactory func(ctx *goxrt.Context) goxrt.Component
+
+// App serves a GoX application over HTTP (SSR) + WebSocket (live updates & @js bridge).
+type App struct {
+	Title   string
+	Styles  string
+	Factory ComponentFactory
+	mux     *http.ServeMux
+}
+
+// New creates a new GoX HTTP/WebSocket server for the given root component factory.
+func New(title string, factory ComponentFactory) *App {
+	app := &App{
+		Title:   title,
+		Factory: factory,
+		mux:     http.NewServeMux(),
+	}
+	app.mux.HandleFunc("/", app.handleIndex)
+	app.mux.HandleFunc("/_gox/client.js", app.handleClientJS)
+	app.mux.HandleFunc("/_gox/ws", app.handleWS)
+	return app
+}
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mux.ServeHTTP(w, r)
+}
+
+// ListenAndServe starts the GoX HTTP/WebSocket server.
+func (a *App) ListenAndServe(addr string) error {
+	log.Printf("GoX server listening on http://localhost%s", addr)
+	return http.ListenAndServe(addr, a)
+}
+
+func (a *App) handleClientJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(clientJS)
+}
+
+func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+
+	ctx := goxrt.NewContext()
+	comp := a.Factory(ctx)
+
+	var body bytes.Buffer
+	if err := comp.Render(&body); err != nil {
+		http.Error(w, "render error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>%s</title>
+  <style>%s</style>
+</head>
+<body>
+  <div id="gox-root">%s</div>
+  <script src="/_gox/client.js"></script>
+</body>
+</html>`, a.Title, a.Styles, body.String())
+}
+
+// Wire protocol messages
+type clientMessage struct {
+	Type  string            `json:"type"`
+	ID    string            `json:"id"`
+	Binds map[string]string `json:"binds"`
+	Value any               `json:"value"`
+	Error string            `json:"error"`
+}
+
+type serverMessage struct {
+	Type string         `json:"type"`
+	ID   string         `json:"id,omitempty"`
+	HTML string         `json:"html,omitempty"`
+	Code string         `json:"code,omitempty"`
+	Vars map[string]any `json:"vars,omitempty"`
+}
+
+type jsEvalResult struct {
+	val any
+	err error
+}
+
+// wsSession manages one live browser tab's WebSocket connection, component instance, and @js bridge.
+type wsSession struct {
+	ws        *wsConn
+	ctx       context.Context
+	cancel    context.CancelFunc
+	rtCtx     *goxrt.Context
+	comp      goxrt.Component
+	renderMu  sync.Mutex
+	evalSeq   atomic.Uint64
+	pendingMu sync.Mutex
+	pending   map[string]chan jsEvalResult
+}
+
+func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
+	ws, err := upgradeWebSocket(w, r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithCancel(r.Context())
+	sess := &wsSession{
+		ws:      ws,
+		ctx:     ctx,
+		cancel:  cancel,
+		rtCtx:   goxrt.NewContext(),
+		pending: make(map[string]chan jsEvalResult),
+	}
+	sess.rtCtx.Bridge = sess
+	sess.comp = a.Factory(sess.rtCtx)
+	sess.rtCtx.OnDirty = func() {
+		sess.pushPatch()
+	}
+
+	defer func() {
+		cancel()
+		_ = ws.Close()
+		sess.failAllPending(errors.New("websocket disconnected"))
+	}()
+
+	// Initial render to bind server-side handlers on this live session
+	sess.pushPatch()
+
+	for {
+		raw, err := ws.ReadText()
+		if err != nil {
+			return
+		}
+
+		var msg clientMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			continue
+		}
+
+		switch msg.Type {
+		case "event":
+			// Run event handler in a goroutine so synchronous @js[T](...) calls don't block the WS read loop!
+			go sess.handleEvent(msg)
+
+		case "js_result":
+			sess.resolvePending(msg.ID, msg.Value, msg.Error)
+		}
+	}
+}
+
+func (s *wsSession) handleEvent(msg clientMessage) {
+	s.renderMu.Lock()
+	for k, v := range msg.Binds {
+		s.rtCtx.SetBind(k, v)
+	}
+	s.renderMu.Unlock()
+
+	s.rtCtx.Dispatch(msg.ID, nil)
+}
+
+func (s *wsSession) pushPatch() {
+	s.renderMu.Lock()
+	defer s.renderMu.Unlock()
+
+	var buf bytes.Buffer
+	if err := s.comp.Render(&buf); err != nil {
+		log.Printf("gox render error: %v", err)
+		return
+	}
+	s.sendJSON(serverMessage{
+		Type: "patch",
+		HTML: buf.String(),
+	})
+}
+
+func (s *wsSession) sendJSON(msg serverMessage) {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	_ = s.ws.WriteText(data)
+}
+
+// ExecJS implements goxrt.JSBridge (fire-and-forget @js(...)).
+func (s *wsSession) ExecJS(code string, vars map[string]any) {
+	s.sendJSON(serverMessage{
+		Type: "js_exec",
+		Code: code,
+		Vars: vars,
+	})
+}
+
+// EvalJS implements goxrt.JSBridge (synchronous @js[T](...) waiting for browser reply).
+func (s *wsSession) EvalJS(code string, vars map[string]any) (any, error) {
+	id := fmt.Sprintf("js_%d", s.evalSeq.Add(1))
+	ch := make(chan jsEvalResult, 1)
+
+	s.pendingMu.Lock()
+	s.pending[id] = ch
+	s.pendingMu.Unlock()
+
+	defer func() {
+		s.pendingMu.Lock()
+		delete(s.pending, id)
+		s.pendingMu.Unlock()
+	}()
+
+	s.sendJSON(serverMessage{
+		Type: "js_eval",
+		ID:   id,
+		Code: code,
+		Vars: vars,
+	})
+
+	select {
+	case res := <-ch:
+		return res.val, res.err
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
+	case <-time.After(60 * time.Second):
+		return nil, errors.New("gox: @js eval timed out")
+	}
+}
+
+func (s *wsSession) resolvePending(id string, val any, errMsg string) {
+	s.pendingMu.Lock()
+	ch, ok := s.pending[id]
+	s.pendingMu.Unlock()
+	if !ok {
+		return
+	}
+	var err error
+	if errMsg != "" {
+		err = errors.New(errMsg)
+	}
+	ch <- jsEvalResult{val: val, err: err}
+}
+
+func (s *wsSession) failAllPending(err error) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	for id, ch := range s.pending {
+		select {
+		case ch <- jsEvalResult{err: err}:
+		default:
+		}
+		delete(s.pending, id)
+	}
+}
