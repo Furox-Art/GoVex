@@ -1,0 +1,146 @@
+package parser
+
+// File represents a parsed .gox source file.
+type File struct {
+	Module     string
+	GoxImports []GoxImport
+	GoImports  []GoImport
+	Components []*Component
+}
+
+// GoxImport represents:
+//   from "ui" use { Card, Button, Badge }
+//   from "ui/forms" use Input as TextInput
+type GoxImport struct {
+	From  string
+	Items []ImportItem
+	Line  int
+}
+
+// ImportItem is a single imported symbol with an optional alias.
+type ImportItem struct {
+	Name  string
+	Alias string
+}
+
+// GoImport represents a standard Go import entry inside `import (...)` or `import "..."`.
+type GoImport struct {
+	Alias string
+	Path  string
+	Line  int
+}
+
+// Component represents `export component Name(params...) { ... }`.
+type Component struct {
+	Exported     bool
+	Name         string
+	Params       []Param
+	States       []StateDecl
+	JSCalls      []JSCall
+	EarlyReturns []EarlyReturn
+	GoLogic      string // Raw Go logic (excluding top-level state decls and final return view)
+	View         Node   // The main returned HTML/JSX root node
+	Line         int
+}
+
+// Param represents a component parameter like `projectID int`.
+type Param struct {
+	Name string
+	Type string
+}
+
+// StateDecl represents `state items = tasks` or `state count int = 0`.
+type StateDecl struct {
+	Name string
+	Type string // Optional explicit type
+	Init string // Initializer Go expression
+	Line int
+}
+
+// JSCall represents `@js(...)` or `@js[ReturnType](...)`.
+type JSCall struct {
+	ID           int
+	ReturnType   string   // Optional generic return type, e.g. "string" in @js[string](...)
+	Code         string   // Raw JS expression inside @js(...)
+	InjectedVars []string // Go expressions referenced via $var (e.g. "current", "err.Error()")
+	HasReturn    bool     // True if assigned (e.g. `x := @js(...)`) or explicitly typed
+	InlineClient bool     // True if used directly in a JSX event attribute (zero server round-trip)
+	Line         int
+}
+
+// EarlyReturn represents an inline `return <tag>...</tag>` inside Go control flow.
+type EarlyReturn struct {
+	ID   int
+	View Node
+	Line int
+}
+
+// Node is a node in the HTML/JSX view tree.
+type Node interface {
+	nodeKind() string
+}
+
+// ElementNode represents `<Tag attr=...>children</Tag>` or `<Tag ... />`.
+type ElementNode struct {
+	Tag         string
+	IsComponent bool // True if Tag starts with an uppercase letter (e.g. Card, Button)
+	SelfClosing bool
+	Attrs       []Attr
+	Children    []Node
+	Line        int
+}
+
+func (*ElementNode) nodeKind() string { return "element" }
+
+// Attr represents an HTML/JSX attribute on an ElementNode.
+type Attr struct {
+	Name    string
+	Kind    AttrKind
+	Value   string  // Raw string value or Go expression
+	JSCall  *JSCall // Non-nil when Kind == AttrJS
+	Line    int
+}
+
+type AttrKind int
+
+const (
+	AttrBool   AttrKind = iota // e.g. disabled
+	AttrString                 // e.g. class="error"
+	AttrExpr                   // e.g. onSubmit={onCreate}, bind={input}
+	AttrJS                     // e.g. onClick={@js(window.scrollTo(0, 0))}
+)
+
+// TextNode represents literal text inside an element.
+type TextNode struct {
+	Text string
+	Line int
+}
+
+func (*TextNode) nodeKind() string { return "text" }
+
+// ExprNode represents an interpolated Go expression `{item.Title}` inside an element.
+type ExprNode struct {
+	Expr string
+	Line int
+}
+
+func (*ExprNode) nodeKind() string { return "expr" }
+
+// ForNode represents a Go `for ... { ... }` loop inside JSX.
+type ForNode struct {
+	Header   string // Everything between `for` and `{`, e.g. `_, item := range items`
+	Children []Node
+	Line     int
+}
+
+func (*ForNode) nodeKind() string { return "for" }
+
+// IfNode represents a Go `if ... { ... } [else { ... }]` inside JSX.
+type IfNode struct {
+	Condition string
+	Then      []Node
+	Else      []Node
+	Line      int
+}
+
+func (*IfNode) nodeKind() string { return "if" }

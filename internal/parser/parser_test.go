@@ -1,0 +1,174 @@
+package parser
+
+import (
+	"reflect"
+	"testing"
+)
+
+const taskBoardSource = `mod tasks
+
+from "ui" use { Card, Button, Badge }
+from "ui/forms" use Input as TextInput
+from "services" use db
+
+import (
+    "strings"
+)
+
+export component TaskBoard(projectID int) {
+    // 1. Chargement serveur & early return idiomatique Go
+    tasks, err := db.GetTasks(projectID)
+    if err != nil {
+        return <p class="error">Impossible de charger les tâches</p>
+    }
+
+    // 2. État réactif géré en Go
+    state items = tasks
+    state input = ""
+
+    // 3. Handlers en Go pur + switch ponctuel @js(...)
+    onCreate := func() {
+        title := strings.TrimSpace(input)
+        if title == "" {
+            @js(window.alert("Le titre ne peut pas être vide"))
+            return
+        }
+
+        created, err := db.CreateTask(projectID, title)
+        if err != nil {
+            @js(console.error("Erreur:", $err.Error()))
+            return
+        }
+
+        items = append(items, created)
+        input = ""
+    }
+
+    onRename := func(id int, current string) {
+        newTitle := @js[string](window.prompt("Nouveau titre :", $current))
+        if newTitle != "" {
+            db.RenameTask(id, newTitle)
+            @js(navigator.clipboard.writeText($newTitle))
+        }
+    }
+
+    // 4. Vue HTML (return obligatoire)
+    return (
+        <Card title="Tâches du projet">
+            <form onSubmit={onCreate}>
+                <input bind={input} placeholder="Nouvelle tâche..." />
+                <Button type="submit">Ajouter</Button>
+            </form>
+
+            <ul>
+                for _, item := range items {
+                    <li class={item.Done ? "done" : ""}>
+                        <span>{item.Title}</span>
+                        <Badge label={item.Status} />
+                        <button onClick={() => onRename(item.ID, item.Title)}>
+                            Renommer
+                        </button>
+                    </li>
+                }
+            </ul>
+
+            <button onClick={@js(window.scrollTo(0, 0))}>
+                Haut de page
+            </button>
+        </Card>
+    )
+}
+`
+
+func TestParseTaskBoard(t *testing.T) {
+	file, err := Parse(taskBoardSource)
+	if err != nil {
+		t.Fatalf("Parse(TaskBoard) failed: %v", err)
+	}
+
+	if file.Module != "tasks" {
+		t.Fatalf("Module = %q, want %q", file.Module, "tasks")
+	}
+
+	if len(file.GoxImports) != 3 {
+		t.Fatalf("GoxImports len = %d, want 3", len(file.GoxImports))
+	}
+	if file.GoxImports[1].Items[0].Name != "Input" || file.GoxImports[1].Items[0].Alias != "TextInput" {
+		t.Errorf("unexpected aliased import: %+v", file.GoxImports[1])
+	}
+
+	if len(file.GoImports) != 1 || file.GoImports[0].Path != "strings" {
+		t.Fatalf("GoImports = %+v, want [strings]", file.GoImports)
+	}
+
+	if len(file.Components) != 1 {
+		t.Fatalf("Components len = %d, want 1", len(file.Components))
+	}
+
+	comp := file.Components[0]
+	if !comp.Exported || comp.Name != "TaskBoard" {
+		t.Errorf("unexpected component header: exported=%v name=%q", comp.Exported, comp.Name)
+	}
+	if len(comp.Params) != 1 || comp.Params[0].Name != "projectID" || comp.Params[0].Type != "int" {
+		t.Errorf("unexpected params: %+v", comp.Params)
+	}
+
+	if len(comp.States) != 2 {
+		t.Fatalf("States len = %d, want 2", len(comp.States))
+	}
+	if comp.States[0].Name != "items" || comp.States[0].Init != "tasks" {
+		t.Errorf("unexpected state[0]: %+v", comp.States[0])
+	}
+	if comp.States[1].Name != "input" || comp.States[1].Init != `""` {
+		t.Errorf("unexpected state[1]: %+v", comp.States[1])
+	}
+
+	if len(comp.EarlyReturns) != 1 {
+		t.Fatalf("EarlyReturns len = %d, want 1", len(comp.EarlyReturns))
+	}
+	earlyEl, ok := comp.EarlyReturns[0].View.(*ElementNode)
+	if !ok || earlyEl.Tag != "p" {
+		t.Errorf("unexpected early return node: %#v", comp.EarlyReturns[0].View)
+	}
+
+	// 4 @js calls in Go handlers + 1 inline @js in JSX button onClick
+	if len(comp.JSCalls) != 5 {
+		t.Fatalf("JSCalls len = %d, want 5; got %+v", len(comp.JSCalls), comp.JSCalls)
+	}
+	if !reflect.DeepEqual(comp.JSCalls[1].InjectedVars, []string{"err.Error()"}) {
+		t.Errorf("JSCalls[1].InjectedVars = %v, want [err.Error()]", comp.JSCalls[1].InjectedVars)
+	}
+	if !comp.JSCalls[2].HasReturn || comp.JSCalls[2].ReturnType != "string" {
+		t.Errorf("JSCalls[2] expected HasReturn=true ReturnType=string, got %+v", comp.JSCalls[2])
+	}
+	if !reflect.DeepEqual(comp.JSCalls[2].InjectedVars, []string{"current"}) {
+		t.Errorf("JSCalls[2].InjectedVars = %v, want [current]", comp.JSCalls[2].InjectedVars)
+	}
+	if !comp.JSCalls[4].InlineClient {
+		t.Errorf("JSCalls[4] expected InlineClient=true, got %+v", comp.JSCalls[4])
+	}
+
+	// Verify root View AST
+	root, ok := comp.View.(*ElementNode)
+	if !ok || root.Tag != "Card" || !root.IsComponent {
+		t.Fatalf("expected root <Card> component element, got %#v", comp.View)
+	}
+	if len(root.Children) != 3 {
+		t.Fatalf("Card children len = %d, want 3 (form, ul, button)", len(root.Children))
+	}
+
+	ul, ok := root.Children[1].(*ElementNode)
+	if !ok || ul.Tag != "ul" {
+		t.Fatalf("expected <ul>, got %#v", root.Children[1])
+	}
+	if len(ul.Children) != 1 {
+		t.Fatalf("<ul> children len = %d, want 1 (ForNode)", len(ul.Children))
+	}
+	forNode, ok := ul.Children[0].(*ForNode)
+	if !ok || forNode.Header != "_, item := range items" {
+		t.Fatalf("expected ForNode '_, item := range items', got %#v", ul.Children[0])
+	}
+	if len(forNode.Children) != 1 {
+		t.Fatalf("ForNode children len = %d, want 1 (<li>)", len(forNode.Children))
+	}
+}
