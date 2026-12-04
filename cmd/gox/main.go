@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/newoxanamerym/GoX/internal/cli"
+	"github.com/newoxanamerym/GoX/internal/lsp"
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
 	"github.com/newoxanamerym/GoX/internal/vex"
@@ -64,6 +65,12 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "lsp":
+		if err := lsp.NewServer(os.Stdin, os.Stdout).Serve(); err != nil {
+			fmt.Fprintf(os.Stderr, "gox lsp error: %v\n", err)
+			os.Exit(1)
+		}
+
 	case "parse":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: gox parse <file.gox> [--json]")
@@ -113,6 +120,7 @@ func printUsage() {
 Usage:
   gox dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
   gox build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
+  gox lsp                                        Start the GoX Language Server (LSP over stdio)
   gox parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
   gox compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex`)
 }

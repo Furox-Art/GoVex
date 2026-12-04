@@ -1,0 +1,466 @@
+package lsp
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/newoxanamerym/GoX/internal/diag"
+	"github.com/newoxanamerym/GoX/internal/modfile"
+	"github.com/newoxanamerym/GoX/internal/parser"
+	"github.com/newoxanamerym/GoX/internal/vex"
+)
+
+// Server is a lightweight, zero-dependency GoX Language Server (LSP over JSON-RPC 2.0 stdio).
+type Server struct {
+	in   *bufio.Reader
+	out  io.Writer
+	mu   sync.Mutex
+	docs map[string]string // URI -> latest document text
+}
+
+// NewServer creates a new LSP server reading from in and writing to out.
+func NewServer(in io.Reader, out io.Writer) *Server {
+	return &Server{
+		in:   bufio.NewReader(in),
+		out:  out,
+		docs: make(map[string]string),
+	}
+}
+
+type rpcMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  any             `json:"result,omitempty"`
+}
+
+// Serve runs the main JSON-RPC message loop until EOF or exit.
+func (s *Server) Serve() error {
+	for {
+		body, err := s.readMessage()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+
+		var msg rpcMessage
+		if err := json.Unmarshal(body, &msg); err != nil {
+			continue
+		}
+
+		if shouldExit := s.handleMessage(msg); shouldExit {
+			return nil
+		}
+	}
+}
+
+func (s *Server) handleMessage(msg rpcMessage) bool {
+	switch msg.Method {
+	case "initialize":
+		s.sendResponse(msg.ID, map[string]any{
+			"capabilities": map[string]any{
+				"textDocumentSync": 1, // Full sync
+				"completionProvider": map[string]any{
+					"triggerCharacters": []string{"@", `"`, "{", "."},
+				},
+			},
+			"serverInfo": map[string]any{
+				"name":    "gox-lsp",
+				"version": "0.1.0",
+			},
+		})
+
+	case "shutdown":
+		s.sendResponse(msg.ID, nil)
+
+	case "exit":
+		return true
+
+	case "textDocument/didOpen":
+		var p struct {
+			TextDocument struct {
+				URI  string `json:"uri"`
+				Text string `json:"text"`
+			} `json:"textDocument"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			s.docs[p.TextDocument.URI] = p.TextDocument.Text
+			s.publishDiagnostics(p.TextDocument.URI, p.TextDocument.Text)
+		}
+
+	case "textDocument/didChange":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			ContentChanges []struct {
+				Text string `json:"text"`
+			} `json:"contentChanges"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && len(p.ContentChanges) > 0 {
+			text := p.ContentChanges[len(p.ContentChanges)-1].Text
+			s.docs[p.TextDocument.URI] = text
+			s.publishDiagnostics(p.TextDocument.URI, text)
+		}
+
+	case "textDocument/didSave":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			if text, ok := s.docs[p.TextDocument.URI]; ok {
+				s.publishDiagnostics(p.TextDocument.URI, text)
+			}
+		}
+
+	case "textDocument/completion":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			Position struct {
+				Line      int `json:"line"`
+				Character int `json:"character"`
+			} `json:"position"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			items := s.complete(p.TextDocument.URI, p.Position.Line, p.Position.Character)
+			s.sendResponse(msg.ID, map[string]any{
+				"isIncomplete": false,
+				"items":        items,
+			})
+		}
+	}
+	return false
+}
+
+type lspDiagnostic struct {
+	Range    lspRange `json:"range"`
+	Severity int      `json:"severity"` // 1=Error, 2=Warning
+	Code     string   `json:"code,omitempty"`
+	Source   string   `json:"source"`
+	Message  string   `json:"message"`
+}
+
+type lspRange struct {
+	Start lspPosition `json:"start"`
+	End   lspPosition `json:"end"`
+}
+
+type lspPosition struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+func (s *Server) publishDiagnostics(uri, text string) {
+	diags := ValidateDocument(uriToPath(uri), text)
+	lspDiags := make([]lspDiagnostic, 0, len(diags))
+	for _, d := range diags {
+		line := d.Line - 1
+		if line < 0 {
+			line = 0
+		}
+		col := d.Col - 1
+		if col < 0 {
+			col = 0
+		}
+		sev := 1
+		if d.Severity == diag.Warning {
+			sev = 2
+		}
+		msg := d.Message
+		if len(d.Hints) > 0 {
+			msg += "\n" + strings.Join(d.Hints, "\n")
+		}
+		lspDiags = append(lspDiags, lspDiagnostic{
+			Range: lspRange{
+				Start: lspPosition{Line: line, Character: col},
+				End:   lspPosition{Line: line, Character: col + 20},
+			},
+			Severity: sev,
+			Code:     d.Code,
+			Source:   "vex",
+			Message:  msg,
+		})
+	}
+
+	s.sendNotification("textDocument/publishDiagnostics", map[string]any{
+		"uri":         uri,
+		"diagnostics": lspDiags,
+	})
+}
+
+// ValidateDocument validates a .gox or _mod.gox file in memory and returns structured diagnostics.
+func ValidateDocument(filePath, text string) diag.List {
+	base := filepath.Base(filePath)
+	if modfile.IsModFile(base) {
+		mf, err := modfile.ParseWithName(base, text)
+		if err != nil {
+			var list diag.List
+			if errors.As(err, &list) {
+				return list
+			}
+			return diag.List{{File: base, Line: 1, Code: "E010", Severity: diag.Error, Message: err.Error()}}
+		}
+		if filePath != "" {
+			mf.RootDir = filepath.Dir(filePath)
+			return mf.ValidatePaths()
+		}
+		return nil
+	}
+
+	astFile, err := parser.Parse(text)
+	if err != nil {
+		line := extractLineFromErr(err.Error())
+		return diag.List{{
+			File:     base,
+			Line:     line,
+			Code:     "E000",
+			Severity: diag.Error,
+			Message:  err.Error(),
+		}}
+	}
+
+	opts := vex.DefaultOptions()
+	opts.SourceFile = filePath
+	if filePath != "" {
+		opts.SourceDir = filepath.Dir(filePath)
+		if mf := findModFileUp(filepath.Dir(filePath)); mf != nil {
+			opts.ModFile = mf
+			opts.GenModule = "__gox_internal__"
+			opts.ProjectDir = mf.RootDir
+		}
+	}
+
+	if _, err := vex.Compile(astFile, opts); err != nil {
+		var list diag.List
+		if errors.As(err, &list) {
+			return list
+		}
+		var single diag.Diagnostic
+		if errors.As(err, &single) {
+			return diag.List{single}
+		}
+		return diag.List{{
+			File:     base,
+			Line:     1,
+			Code:     "E000",
+			Severity: diag.Error,
+			Message:  err.Error(),
+		}}
+	}
+	return nil
+}
+
+type completionItem struct {
+	Label            string `json:"label"`
+	Kind             int    `json:"kind"` // 14=Keyword, 15=Snippet, 9=Module, 7=Class/Component
+	Detail           string `json:"detail,omitempty"`
+	InsertText       string `json:"insertText,omitempty"`
+	InsertTextFormat int    `json:"insertTextFormat,omitempty"` // 1=PlainText, 2=Snippet
+}
+
+func (s *Server) complete(uri string, line, char int) []completionItem {
+	text := s.docs[uri]
+	filePath := uriToPath(uri)
+	mf := findModFileUp(filepath.Dir(filePath))
+
+	lines := strings.Split(text, "\n")
+	curLine := ""
+	if line >= 0 && line < len(lines) {
+		curLine = lines[line]
+		if char >= 0 && char <= len(curLine) {
+			curLine = curLine[:char]
+		}
+	}
+	trimmed := strings.TrimSpace(curLine)
+
+	// 1. Inside `from "<cursor>` -> suggest _mod.gox aliases
+	if strings.HasPrefix(trimmed, `from "`) && strings.Count(trimmed, `"`) == 1 && mf != nil {
+		var items []completionItem
+		for _, alias := range mf.AliasNames() {
+			items = append(items, completionItem{
+				Label:  alias,
+				Kind:   9,
+				Detail: "GoX alias -> " + mf.Aliases[alias],
+			})
+		}
+		return items
+	}
+
+	// 2. Inside `from "<alias>" use { <cursor>` -> suggest exported components in that alias
+	if strings.HasPrefix(trimmed, `from "`) && strings.Contains(trimmed, "use") && mf != nil {
+		parts := strings.SplitN(trimmed, `"`, 3)
+		if len(parts) >= 2 {
+			alias := parts[1]
+			if targetDir, err := mf.Resolve(alias); err == nil {
+				return exportedComponentsInDir(targetDir)
+			}
+		}
+	}
+
+	// 3. Directives `@...`
+	if strings.HasSuffix(trimmed, "@") || strings.Contains(trimmed, "@") {
+		return []completionItem{
+			{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "go(\n\t$0\n)", InsertTextFormat: 2},
+			{Label: "@js(...)", Kind: 15, Detail: "Run browser JS (fire-and-forget)", InsertText: "js($0)", InsertTextFormat: 2},
+			{Label: "@js[string](...)", Kind: 15, Detail: "Run browser JS with typed return value", InsertText: "js[${1:string}]($0)", InsertTextFormat: 2},
+			{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "style(\n\t$0\n)", InsertTextFormat: 2},
+		}
+	}
+
+	// 4. General GoX snippets & shortcuts
+	return []completionItem{
+		{Label: "export component", Kind: 15, Detail: "Define an exported GoX component", InsertText: "export component ${1:Name}($2) {\n\treturn (\n\t\t<div>$0</div>\n\t)\n}", InsertTextFormat: 2},
+		{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
+		{Label: "from ... use { ... }", Kind: 15, Detail: "Import GoX components via _mod.gox", InsertText: "from \"${1:ui}\" use { $0 }", InsertTextFormat: 2},
+		{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
+		{Label: "@js(...)", Kind: 15, Detail: "Run browser JS", InsertText: "@js($0)", InsertTextFormat: 2},
+		{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "@style(\n\t$0\n)", InsertTextFormat: 2},
+		{Label: "gox/styles", Kind: 9, Detail: "Flutter-inspired typed Go styling package", InsertText: `"gox/styles"`},
+	}
+}
+
+func exportedComponentsInDir(dir string) []completionItem {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var items []completionItem
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		f, err := parser.Parse(string(data))
+		if err != nil {
+			continue
+		}
+		for _, c := range f.Components {
+			if c.Exported {
+				items = append(items, completionItem{
+					Label:  c.Name,
+					Kind:   7,
+					Detail: fmt.Sprintf("component from %s (mod %s)", e.Name(), f.Module),
+				})
+			}
+		}
+	}
+	return items
+}
+
+func findModFileUp(startDir string) *modfile.ModFile {
+	if startDir == "" {
+		return nil
+	}
+	dir, err := filepath.Abs(startDir)
+	if err != nil {
+		return nil
+	}
+	for {
+		if mf, err := modfile.Load(dir); err == nil {
+			return mf
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+}
+
+func uriToPath(uri string) string {
+	if strings.HasPrefix(uri, "file://") {
+		if u, err := url.Parse(uri); err == nil {
+			return u.Path
+		}
+	}
+	return uri
+}
+
+func extractLineFromErr(msg string) int {
+	if idx := strings.Index(msg, "line "); idx != -1 {
+		rest := msg[idx+5:]
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if n, err := strconv.Atoi(rest[:end]); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 1
+}
+
+// --- JSON-RPC 2.0 framing ---
+
+func (s *Server) readMessage() ([]byte, error) {
+	contentLen := -1
+	for {
+		line, err := s.in.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			break
+		}
+		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
+			val := strings.TrimSpace(line[len("content-length:"):])
+			if n, err := strconv.Atoi(val); err == nil {
+				contentLen = n
+			}
+		}
+	}
+	if contentLen < 0 {
+		return nil, errors.New("lsp: missing Content-Length header")
+	}
+	body := make([]byte, contentLen)
+	if _, err := io.ReadFull(s.in, body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (s *Server) sendResponse(id json.RawMessage, result any) {
+	s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result":  result,
+	})
+}
+
+func (s *Server) sendNotification(method string, params any) {
+	s.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+		"params":  params,
+	})
+}
+
+func (s *Server) writeJSON(v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprintf(s.out, "Content-Length: %d\r\n\r\n%s", len(data), data)
+}
