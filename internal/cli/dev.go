@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
@@ -55,15 +56,46 @@ func RunDev(opts DevOptions) error {
 	}
 
 	// Initial build & start
-	fmt.Printf("⚡ GoX dev starting in %s\n", builder.ProjectDir)
+	PrintDevBanner(opts.Port, builder.ProjectDir)
 	if err := runner.rebuildAndSwap(); err != nil {
-		fmt.Fprintf(os.Stderr, "initial build error: %v\n", err)
+		stage := classifyErrorStage(err)
+		runner.setError(stage, err.Error())
+		PrintBuildError(stage, err)
 	}
 
-	// Start reverse-proxy
+	// Start reverse-proxy (with /_gox/dev-status + live browser Error Overlay)
 	rp := httputil.NewSingleHostReverseProxy(targetURL)
 	proxyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_gox/dev-status" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			stage, errMsg := runner.getError()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":    errMsg == "",
+				"stage": stage,
+				"error": errMsg,
+			})
+			return
+		}
+
+		if stage, errMsg := runner.getError(); errMsg != "" {
+			if r.URL.Path == "/_gox/ws" {
+				http.Error(w, errMsg, http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(RenderErrorOverlayHTML(stage, errMsg)))
+			return
+		}
+
 		if err := runner.waitReady(r.Context()); err != nil {
+			if stage, errMsg := runner.getError(); errMsg != "" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(RenderErrorOverlayHTML(stage, errMsg)))
+				return
+			}
 			http.Error(w, "GoX dev server is rebuilding...", http.StatusServiceUnavailable)
 			return
 		}
@@ -79,7 +111,6 @@ func RunDev(opts DevOptions) error {
 	defer stop()
 
 	go func() {
-		fmt.Printf("🚀 GoX dev proxy listening on http://localhost:%d\n", opts.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Printf("dev proxy error: %v", err)
 		}
@@ -87,14 +118,16 @@ func RunDev(opts DevOptions) error {
 
 	// File watcher loop (150ms poll — zero external deps, works everywhere)
 	go watchLoop(ctx, builder.ProjectDir, 150*time.Millisecond, func(changed []string) {
-		fmt.Printf("\n↻ Changed: %s\n", strings.Join(changed, ", "))
+		fmt.Printf("  %s %s\n", Yellow("↻ Changed:"), Bold(strings.Join(changed, ", ")))
 		if err := runner.rebuildAndSwap(); err != nil {
-			fmt.Fprintf(os.Stderr, "✗ Rebuild failed: %v\n", err)
+			stage := classifyErrorStage(err)
+			runner.setError(stage, err.Error())
+			PrintBuildError(stage, err)
 		}
 	})
 
 	<-ctx.Done()
-	fmt.Println("\nShutting down GoX dev...")
+	fmt.Printf("\n  %s\n", Dim("Shutting down GoX dev..."))
 	runner.stopChild()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
@@ -109,15 +142,38 @@ type devRunner struct {
 	binPath      string
 	internalAddr string
 
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	ready   bool
-	readyCh chan struct{}
+	mu           sync.Mutex
+	cmd          *exec.Cmd
+	ready        bool
+	readyCh      chan struct{}
+	lastErrStage string
+	lastErrMsg   string
+}
+
+func (r *devRunner) setError(stage, msg string) {
+	// Stop the old child process so connected browser tabs immediately see the error overlay
+	r.stopChild()
+	r.mu.Lock()
+	r.lastErrStage = stage
+	r.lastErrMsg = msg
+	if !r.ready {
+		r.ready = true
+		close(r.readyCh)
+	}
+	r.mu.Unlock()
+}
+
+func (r *devRunner) getError() (string, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastErrStage, r.lastErrMsg
 }
 
 func (r *devRunner) setRebuilding() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.lastErrStage = ""
+	r.lastErrMsg = ""
 	if r.ready {
 		r.ready = false
 		r.readyCh = make(chan struct{})
@@ -207,9 +263,25 @@ func (r *devRunner) rebuildAndSwap() error {
 	}
 
 	r.setReady()
-	fmt.Printf("✓ Ready (Vex: %d compiled/%d cached in %dms, Go: %dms)\n",
-		stats.GoxCompiled, stats.GoxSkipped, stats.VexTime.Milliseconds(), stats.GoBuildTime.Milliseconds())
+	fmt.Printf("  %s %s\n",
+		BoldGreen("✓ Ready"),
+		Dim(fmt.Sprintf("(Vex: %d compiled / %d cached in %dms, Go: %dms)",
+			stats.GoxCompiled, stats.GoxSkipped, stats.VexTime.Milliseconds(), stats.GoBuildTime.Milliseconds())))
 	return nil
+}
+
+func classifyErrorStage(err error) string {
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "vex parse"):
+		return "Vex Parse Error"
+	case strings.Contains(s, "vex compile"), strings.Contains(s, "vex format"):
+		return "Vex Compile Error"
+	case strings.Contains(s, "go build"):
+		return "Go Build Error"
+	default:
+		return "Build Error"
+	}
 }
 
 func waitForPort(addr string, timeout time.Duration) error {

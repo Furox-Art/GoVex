@@ -60,7 +60,7 @@ func main() {
 			}
 		}
 		if err := runBuild(dir, outBin); err != nil {
-			fmt.Fprintf(os.Stderr, "gox build error: %v\n", err)
+			cli.PrintBuildError("Build Error", err)
 			os.Exit(1)
 		}
 
@@ -135,8 +135,11 @@ func runBuild(dir, outBin string) error {
 	if info != nil {
 		sizeMB = float64(info.Size()) / (1024 * 1024)
 	}
-	fmt.Printf("✓ Built %s (%.2f MB) — Vex: %d file(s) in %dms, Go: %dms\n",
-		stats.OutputPath, sizeMB, stats.GoxCompiled, stats.VexTime.Milliseconds(), stats.GoBuildTime.Milliseconds())
+	fmt.Printf("  %s %s %s\n",
+		cli.BoldGreen("✓ Built"),
+		cli.Bold(stats.OutputPath),
+		cli.Dim(fmt.Sprintf("(%.2f MB) — Vex: %d file(s) in %dms, Go: %dms",
+			sizeMB, stats.GoxCompiled, stats.VexTime.Milliseconds(), stats.GoBuildTime.Milliseconds())))
 	return nil
 }
 

@@ -43,7 +43,18 @@
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = async () => {
+      // In `gox dev`, if the rebuild failed, reload immediately to show the Error Overlay
+      try {
+        const res = await fetch("/_gox/dev-status", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok === false && data.error) {
+            location.reload();
+            return;
+          }
+        }
+      } catch {}
       setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 1.5, 4000);
     };

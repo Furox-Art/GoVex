@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -128,5 +129,18 @@ export component App() {
 	}
 	if _, err := os.Stat(outBin); err != nil {
 		t.Fatalf("missing built binary: %v", err)
+	}
+}
+
+func TestRenderErrorOverlayHTML(t *testing.T) {
+	htmlOut := RenderErrorOverlayHTML("Go Build Error", "core/App.gox:7: undefined: <script>bad</script>")
+	if !strings.Contains(htmlOut, "Go Build Error") {
+		t.Fatalf("overlay missing stage title")
+	}
+	if strings.Contains(htmlOut, "<script>bad</script>") {
+		t.Fatalf("overlay did not escape HTML in error message")
+	}
+	if !strings.Contains(htmlOut, "/_gox/dev-status") {
+		t.Fatalf("overlay missing auto-reload polling script")
 	}
 }
