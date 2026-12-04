@@ -259,9 +259,9 @@ L'objectif n'est **pas** de tout construire, mais de prouver le concept avec un 
 - [x] **Jour 5 — CLI `gox dev` & `gox build`**
   - File watcher + recompilation incrémentale (cache SHA-256) + reverse-proxy sans coupure + CLI coloré + Error Overlay navigateur.
   - Architecture zéro boilerplate (`core/App.gox`, `go.mod` optionnel, `.gox/` caché) et `gox build` (~6,5 Mo).
-- [ ] **Jour 6 — App Vitrine (`TaskBoard.gox`)**
-  - Construire une démo propre (liste de tâches persistée en mémoire/SQLite, ajout, renommage via `@js[string](window.prompt(...))`, copie clipboard, scroll).
-  - Mesurer la taille du binaire, la RAM utilisée (~15–20 Mo) et la vitesse de reload.
+- [x] **Jour 6 — App Vitrine (`examples/taskboard/`)**
+  - Démo complète (`core/App.gox` + `services/store.go` persisté dans `tasks.json`) : ajout, toggle, filtres (`@go(...)`), renommage via `@js[string](window.prompt(...))`, copie clipboard, thème sombre et scroll 100% client.
+  - **Métriques mesurées** : binaire unique **6,53 Mo**, RAM réelle **11,63 Mo** (`VmRSS` après SSR), transpilation **Vex 3 ms**, build incrémental Go **66 ms**.
 - [ ] **Jour 7 — Vidéo & Validation Communauté**
   - Enregistrer une démo courte (45–60s) : code `.gox` à gauche, navigateur + métriques RAM/binaire à droite.
   - Publier sur `r/golang`, X/Twitter et GitHub pour jauger l'engouement avant d'investir dans la V1.

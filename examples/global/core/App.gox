@@ -5,14 +5,20 @@ import(
     "gox/pkg/styles"
 )
 
-
-
 export component App() {
     msg := fmt.Sprintf("Hello World, from %s !", "GoX")
-    
+
+    mainStyle := styles.Style{
+        Bg:      styles.Colors.Red600,
+        Padding: styles.EdgeAll(styles.Px(20)),
+        Radius:  styles.Px(12),
+        Border:  styles.Border(1, styles.Colors.Gray200),
+        TextAlign: "center",
+        Color:   styles.Colors.White,
+    }
 
     return (
-        <div class="main">
+        <div style={mainStyle} class="main">
             <h1>{msg}</h1>
         </div>
     )

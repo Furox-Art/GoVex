@@ -1,0 +1,346 @@
+mod app
+
+import (
+    "strings"
+    "gox/styles"
+    "taskboard/services"
+)
+
+@style(
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f4f6fb;
+        color: #111827;
+        padding: 2.5rem 1.25rem;
+        transition: background 0.2s ease, color 0.2s ease;
+    }
+    body.dark {
+        background: #0d1117;
+        color: #f3f4f6;
+    }
+    .shell {
+        max-width: 720px;
+        margin: 0 auto;
+    }
+    .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .brand h1 {
+        margin: 0;
+        font-size: 1.85rem;
+        letter-spacing: -0.02em;
+    }
+    .brand p {
+        margin: 0.25rem 0 0;
+        font-size: 0.92rem;
+        opacity: 0.7;
+    }
+    .card {
+        background: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 14px;
+        padding: 1.5rem;
+        box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+    }
+    body.dark .card {
+        background: #161b22;
+        border-color: #30363d;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .add-form {
+        display: flex;
+        gap: 0.75rem;
+        margin-bottom: 1.25rem;
+    }
+    .add-form input {
+        flex: 1;
+        padding: 0.7rem 0.95rem;
+        border-radius: 10px;
+        border: 1px solid #d1d5db;
+        font-size: 0.98rem;
+        background: transparent;
+        color: inherit;
+    }
+    body.dark .add-form input {
+        border-color: #30363d;
+    }
+    .btn {
+        padding: 0.65rem 1.05rem;
+        border-radius: 10px;
+        border: none;
+        background: #2563eb;
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 0.9rem;
+        cursor: pointer;
+        transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn:active { transform: scale(0.98); }
+    .btn-ghost {
+        background: #e5e7eb;
+        color: #1f2937;
+    }
+    body.dark .btn-ghost {
+        background: #21262d;
+        color: #e5e7eb;
+    }
+    .btn-sm {
+        padding: 0.35rem 0.65rem;
+        font-size: 0.8rem;
+        border-radius: 8px;
+    }
+    .btn-danger {
+        background: #ef4444;
+        color: #ffffff;
+    }
+    .filters {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+        padding-bottom: 0.85rem;
+        border-bottom: 1px solid #e5e7eb;
+    }
+    body.dark .filters { border-color: #30363d; }
+    .filter-group {
+        display: flex;
+        gap: 0.45rem;
+    }
+    .filter-btn {
+        padding: 0.35rem 0.75rem;
+        border-radius: 999px;
+        border: 1px solid #d1d5db;
+        background: transparent;
+        color: inherit;
+        font-size: 0.82rem;
+        cursor: pointer;
+    }
+    body.dark .filter-btn { border-color: #30363d; }
+    .filter-btn.active {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+        font-weight: 600;
+    }
+    .task-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+    }
+    .task-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.85rem 1rem;
+        border-radius: 10px;
+        border: 1px solid #e5e7eb;
+        background: #fafafa;
+    }
+    body.dark .task-item {
+        background: #0d1117;
+        border-color: #30363d;
+    }
+    .task-item.done .task-title {
+        text-decoration: line-through;
+        opacity: 0.55;
+    }
+    .task-main {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        flex: 1;
+        min-width: 0;
+    }
+    .task-title {
+        font-weight: 500;
+        word-break: break-word;
+    }
+    .task-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        flex-shrink: 0;
+    }
+    .empty {
+        text-align: center;
+        padding: 2rem 1rem;
+        opacity: 0.65;
+    }
+    .footer-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 1.25rem;
+        font-size: 0.82rem;
+        opacity: 0.75;
+    }
+)
+
+export component App() {
+    store := services.DefaultStore()
+
+    state items = store.List()
+    state input = ""
+    state filter = "all"
+
+    // Styles Go typés façon Flutter (via pkg/styles)
+    baseBadge := styles.Style{
+        FontSize:   styles.Rem(0.75),
+        FontWeight: "600",
+        Padding:    styles.EdgeXY(styles.Px(3), styles.Px(9)),
+        Radius:     styles.Px(999),
+    }
+    doneBadge := baseBadge.Merge(styles.Style{
+        Bg:    "#dcfce7",
+        Color: "#15803d",
+    })
+    activeBadge := baseBadge.Merge(styles.Style{
+        Bg:    "#dbeafe",
+        Color: "#1d4ed8",
+    })
+
+    onCreate := func() {
+        title := strings.TrimSpace(input)
+        if title == "" {
+            @js(window.alert("Le titre de la tâche ne peut pas être vide !"))
+            return
+        }
+        store.Create(title)
+        items = store.List()
+        input = ""
+    }
+
+    onToggle := func(id int) {
+        store.Toggle(id)
+        items = store.List()
+    }
+
+    onRename := func(id int, current string) {
+        newTitle := @js[string](window.prompt("Nouveau titre :", $current))
+        trimmed := strings.TrimSpace(newTitle)
+        if trimmed != "" && trimmed != current {
+            store.Rename(id, trimmed)
+            items = store.List()
+            @js(navigator.clipboard.writeText($trimmed))
+        }
+    }
+
+    onCopy := func(title string) {
+        @js(navigator.clipboard.writeText($title))
+    }
+
+    onDelete := func(id int) {
+        store.Delete(id)
+        items = store.List()
+    }
+
+    setFilter := func(next string) {
+        filter = next
+    }
+
+    return (
+        <main class="shell">
+            <header class="topbar">
+                <div class="brand">
+                    <h1>⚡ GoX TaskBoard</h1>
+                    <p>1 binaire Go natif · Compilé par Vex · Zéro Node.js · Zéro API REST</p>
+                </div>
+                <button class="btn btn-ghost" onClick={@js(document.body.classList.toggle("dark"))}>
+                    🌓 Thème
+                </button>
+            </header>
+
+            <section class="card">
+                <form class="add-form" onSubmit={onCreate}>
+                    <input bind={input} placeholder="Ajouter une tâche et appuyer sur Entrée..." />
+                    <button class="btn" type="submit">Ajouter</button>
+                </form>
+
+                <div class="filters">
+                    <div class="filter-group">
+                        <button class={filter == "all" ? "filter-btn active" : "filter-btn"} onClick={() => setFilter("all")}>
+                            Toutes
+                        </button>
+                        <button class={filter == "active" ? "filter-btn active" : "filter-btn"} onClick={() => setFilter("active")}>
+                            En cours
+                        </button>
+                        <button class={filter == "done" ? "filter-btn active" : "filter-btn"} onClick={() => setFilter("done")}>
+                            Terminées
+                        </button>
+                    </div>
+                    @go(
+                        doneCount := 0
+                        for _, t := range items {
+                            if t.Done {
+                                doneCount++
+                            }
+                        }
+                        <span>{doneCount} / {len(items)} terminées</span>
+                    )
+                </div>
+
+                <ul class="task-list">
+                    @go(
+                        shown := 0
+                        for _, item := range items {
+                            if filter == "active" && item.Done {
+                                continue
+                            }
+                            if filter == "done" && !item.Done {
+                                continue
+                            }
+                            shown++
+                            badgeStyle := activeBadge
+                            if item.Done {
+                                badgeStyle = doneBadge
+                            }
+                            <li class={item.Done ? "task-item done" : "task-item"}>
+                                <div class="task-main">
+                                    <button class="btn btn-ghost btn-sm" onClick={() => onToggle(item.ID)}>
+                                        {item.Done ? "✓" : "○"}
+                                    </button>
+                                    <span class="task-title">{item.Title}</span>
+                                    <span style={badgeStyle}>{item.Status}</span>
+                                </div>
+                                <div class="task-actions">
+                                    <button class="btn btn-ghost btn-sm" onClick={() => onRename(item.ID, item.Title)}>
+                                        Renommer
+                                    </button>
+                                    <button class="btn btn-ghost btn-sm" onClick={() => onCopy(item.Title)}>
+                                        Copier
+                                    </button>
+                                    <button class="btn btn-danger btn-sm" onClick={() => onDelete(item.ID)}>
+                                        ✕
+                                    </button>
+                                </div>
+                            </li>
+                        }
+                        if shown == 0 {
+                            <li class="empty">Aucune tâche dans cette vue.</li>
+                        }
+                    )
+                </ul>
+
+                <div class="footer-bar">
+                    <span>Persistance disque : tasks.json (Go pur)</span>
+                    <button class="btn btn-ghost btn-sm" onClick={@js(window.scrollTo({top: 0, behavior: "smooth"}))}>
+                        ↑ Haut de page
+                    </button>
+                </div>
+            </section>
+        </main>
+    )
+}
