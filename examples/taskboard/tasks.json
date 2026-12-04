@@ -6,14 +6,14 @@
     "status": "Terminée"
   },
   {
-    "id": 2,
-    "title": "Connecter le pont temps réel WebSocket + @js[T]",
-    "done": true,
-    "status": "Terminée"
-  },
-  {
     "id": 3,
     "title": "Enregistrer la vidéo démo 60s pour r/golang",
+    "done": false,
+    "status": "En cours"
+  },
+  {
+    "id": 4,
+    "title": "test",
     "done": false,
     "status": "En cours"
   }

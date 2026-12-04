@@ -11,7 +11,7 @@ import (
 export component App() {
     db := services.DefaultStore()
 
-    state items = db.List()
+    state items = db.List() 
     state input = ""
     state filter = "all"
 
@@ -21,13 +21,19 @@ export component App() {
             @js(window.alert("Le titre de la tâche ne peut pas être vide !"))
             return
         }
-        db.Create(title)
+        if _, err := db.Create(title); err != nil {
+            @js(window.alert("Impossible de sauvegarder : " + $err.Error()))
+            return
+        }
         items = db.List()
         input = ""
     }
 
     onToggle := func(id int) {
-        db.Toggle(id)
+        if err := db.Toggle(id); err != nil {
+            @js(window.alert("Erreur de sauvegarde : " + $err.Error()))
+            return
+        }
         items = db.List()
     }
 
@@ -35,9 +41,11 @@ export component App() {
         newTitle := @js[string](window.prompt("Nouveau titre :", $current))
         trimmed := strings.TrimSpace(newTitle)
         if trimmed != "" && trimmed != current {
-            db.Rename(id, trimmed)
+            if err := db.Rename(id, trimmed); err != nil {
+                @js(window.alert("Erreur de sauvegarde : " + $err.Error()))
+                return
+            }
             items = db.List()
-            @js(navigator.clipboard.writeText($trimmed))
         }
     }
 
@@ -46,7 +54,10 @@ export component App() {
     }
 
     onDelete := func(id int) {
-        db.Delete(id)
+        if err := db.Delete(id); err != nil {
+            @js(window.alert("Erreur de suppression : " + $err.Error()))
+            return
+        }
         items = db.List()
     }
 
@@ -95,7 +106,7 @@ export component App() {
                                         {item.Done ? "✓" : "○"}
                                     </button>
                                     <span class="task-title">{item.Title}</span>
-                                    <Badge label={item.Status} done={item.Done} />
+                                    <Badge label={item.Status()} done={item.Done} />
                                 </div>
                                 <div class="task-actions">
                                     <button class="btn btn-ghost btn-sm" onClick={() => onRename(item.ID, item.Title)}>Renommer</button>

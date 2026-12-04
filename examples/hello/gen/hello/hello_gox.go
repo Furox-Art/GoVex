@@ -90,13 +90,13 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 		if _, err := io.WriteString(w, ">"); err != nil {
 			return err
 		}
-		if _, err := io.WriteString(w, "Hello,"); err != nil {
+		if _, err := io.WriteString(w, "Hello, "); err != nil {
 			return err
 		}
 		if err := goxrt.WriteEscaped(w, name); err != nil {
 			return err
 		}
-		if _, err := io.WriteString(w, "!"); err != nil {
+		if _, err := io.WriteString(w, " !"); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(w, "</h1>"); err != nil {

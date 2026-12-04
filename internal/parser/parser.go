@@ -734,9 +734,8 @@ func (p *parser) parseChildren(closingTag string) ([]Node, error) {
 		// Literal text until '<', '{', '@go', or '}' (when inside a block)
 		line := p.line
 		text := p.readJSXText(closingTag == "")
-		trimmed := strings.TrimSpace(text)
-		if trimmed != "" {
-			children = append(children, &TextNode{Text: trimmed, Line: line})
+		if normalized := normalizeJSXText(text); normalized != "" {
+			children = append(children, &TextNode{Text: normalized, Line: line})
 		}
 	}
 
@@ -884,6 +883,42 @@ func (p *parser) readJSXText(stopAtRightBrace bool) string {
 		p.advance()
 	}
 	return p.src[start:p.pos]
+}
+
+// normalizeJSXText collapses runs of whitespace to single spaces while preserving
+// inline leading/trailing spaces (e.g. `{a} / {b} terminées`) and trimming pure-indentation newlines.
+func normalizeJSXText(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+
+	// Preserve a single leading space only if leading whitespace has no newline (inline text after `{expr}` or `<tag>`)
+	leadWS := s[:len(s)-len(strings.TrimLeftFunc(s, unicode.IsSpace))]
+	trailWS := s[len(strings.TrimRightFunc(s, unicode.IsSpace)):]
+
+	var b strings.Builder
+	if leadWS != "" && !strings.Contains(leadWS, "\n") {
+		b.WriteByte(' ')
+	}
+
+	inSpace := false
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			if !inSpace {
+				b.WriteByte(' ')
+				inSpace = true
+			}
+		} else {
+			b.WriteRune(r)
+			inSpace = false
+		}
+	}
+
+	if trailWS != "" && !strings.Contains(trailWS, "\n") {
+		b.WriteByte(' ')
+	}
+	return b.String()
 }
 
 // --- Low-level lexer helpers ---

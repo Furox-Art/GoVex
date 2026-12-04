@@ -180,3 +180,29 @@ func TestParseTaskBoard(t *testing.T) {
 		t.Fatalf("expected <li> element inside @go(...) block, got %+v", goBlock.Segments)
 	}
 }
+
+func TestPreserveInlineSpacesAroundExpressions(t *testing.T) {
+	src := `mod demo
+export component Counter(a int, b int) {
+    return (
+        <span>{a} / {b} terminées</span>
+    )
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	span := f.Components[0].View.(*ElementNode)
+	if len(span.Children) != 4 {
+		t.Fatalf("expected 4 children ({a}, ' / ', {b}, ' terminées'), got %d: %#v", len(span.Children), span.Children)
+	}
+	t1, ok1 := span.Children[1].(*TextNode)
+	t2, ok2 := span.Children[3].(*TextNode)
+	if !ok1 || t1.Text != " / " {
+		t.Errorf("child[1] = %#v, want TextNode(' / ')", span.Children[1])
+	}
+	if !ok2 || t2.Text != " terminées" {
+		t.Errorf("child[3] = %#v, want TextNode(' terminées')", span.Children[3])
+	}
+}

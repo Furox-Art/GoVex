@@ -3,13 +3,14 @@ mod ui
 import (
     "gox/styles"
 )
-
+ 
 export component Badge(label string, done bool) {
     base := styles.Style{
         FontSize:   styles.Rem(0.75),
         FontWeight: "600",
         Padding:    styles.EdgeXY(styles.Px(3), styles.Px(9)),
         Radius:     styles.Px(999),
+        Extra:      map[string]string{"white-space": "nowrap"},
     }
 
     badgeStyle := base.Merge(styles.Style{Bg: "#dbeafe", Color: "#1d4ed8"})
