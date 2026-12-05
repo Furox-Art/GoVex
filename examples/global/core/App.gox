@@ -22,7 +22,6 @@ export component App() {
     return (
         <div style={mainStyle} class="main">
             <h1>{msg}</h1>
-            
         </div>
     )
 }

@@ -23,18 +23,20 @@ import (
 
 // Server is a lightweight, zero-dependency GoX Language Server (LSP over JSON-RPC 2.0 stdio).
 type Server struct {
-	in   *bufio.Reader
-	out  io.Writer
-	mu   sync.Mutex
-	docs map[string]string // URI -> latest document text
+	in    *bufio.Reader
+	out   io.Writer
+	mu    sync.Mutex
+	docs  map[string]string // URI -> latest document text
+	gopls *goplsManager
 }
 
 // NewServer creates a new LSP server reading from in and writing to out.
 func NewServer(in io.Reader, out io.Writer) *Server {
 	return &Server{
-		in:   bufio.NewReader(in),
-		out:  out,
-		docs: make(map[string]string),
+		in:    bufio.NewReader(in),
+		out:   out,
+		docs:  make(map[string]string),
+		gopls: newGoplsManager(),
 	}
 }
 
@@ -48,6 +50,11 @@ type rpcMessage struct {
 
 // Serve runs the main JSON-RPC message loop until EOF or exit.
 func (s *Server) Serve() error {
+	defer func() {
+		if s.gopls != nil {
+			s.gopls.CloseAll()
+		}
+	}()
 	for {
 		body, err := s.readMessage()
 		if err != nil {
@@ -77,17 +84,25 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 				"completionProvider": map[string]any{
 					"triggerCharacters": []string{"@", `"`, "{", "."},
 				},
+				"hoverProvider":      true,
+				"definitionProvider": true,
 			},
 			"serverInfo": map[string]any{
 				"name":    "gox-lsp",
-				"version": "0.1.0",
+				"version": "0.2.0",
 			},
 		})
 
 	case "shutdown":
+		if s.gopls != nil {
+			s.gopls.CloseAll()
+		}
 		s.sendResponse(msg.ID, nil)
 
 	case "exit":
+		if s.gopls != nil {
+			s.gopls.CloseAll()
+		}
 		return true
 
 	case "textDocument/didOpen":
@@ -99,6 +114,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			s.docs[p.TextDocument.URI] = p.TextDocument.Text
+			s.syncShadow(p.TextDocument.URI, p.TextDocument.Text)
 			s.publishDiagnostics(p.TextDocument.URI, p.TextDocument.Text, true)
 		}
 
@@ -114,6 +130,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		if json.Unmarshal(msg.Params, &p) == nil && len(p.ContentChanges) > 0 {
 			text := p.ContentChanges[len(p.ContentChanges)-1].Text
 			s.docs[p.TextDocument.URI] = text
+			s.syncShadow(p.TextDocument.URI, text)
 			s.publishDiagnostics(p.TextDocument.URI, text, false)
 		}
 
@@ -125,6 +142,7 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			if text, ok := s.docs[p.TextDocument.URI]; ok {
+				s.syncShadow(p.TextDocument.URI, text)
 				s.publishDiagnostics(p.TextDocument.URI, text, true)
 			}
 		}
@@ -145,6 +163,34 @@ func (s *Server) handleMessage(msg rpcMessage) bool {
 				"isIncomplete": false,
 				"items":        items,
 			})
+		}
+
+	case "textDocument/hover":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			Position struct {
+				Line      int `json:"line"`
+				Character int `json:"character"`
+			} `json:"position"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			s.sendResponse(msg.ID, s.hover(p.TextDocument.URI, p.Position.Line, p.Position.Character))
+		}
+
+	case "textDocument/definition":
+		var p struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			Position struct {
+				Line      int `json:"line"`
+				Character int `json:"character"`
+			} `json:"position"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			s.sendResponse(msg.ID, s.definition(p.TextDocument.URI, p.Position.Line, p.Position.Character))
 		}
 	}
 	return false
@@ -272,12 +318,60 @@ func ValidateDocument(filePath, text string) diag.List {
 	return nil
 }
 
-type completionItem struct {
-	Label            string `json:"label"`
-	Kind             int    `json:"kind"` // 14=Keyword, 15=Snippet, 9=Module, 7=Class/Component
-	Detail           string `json:"detail,omitempty"`
-	InsertText       string `json:"insertText,omitempty"`
-	InsertTextFormat int    `json:"insertTextFormat,omitempty"` // 1=PlainText, 2=Snippet
+func (s *Server) syncShadow(uri, text string) (*goplsClient, string, shadowDoc) {
+	filePath := uriToPath(uri)
+	if s.gopls == nil || filePath == "" || !strings.HasSuffix(filePath, ".gox") || modfile.IsModFile(filepath.Base(filePath)) {
+		return nil, "", shadowDoc{}
+	}
+	client, err := s.gopls.ClientFor(filePath)
+	if err != nil {
+		return nil, "", shadowDoc{}
+	}
+	shadowURI, doc, err := client.SyncShadow(filePath, uri, text)
+	if err != nil {
+		return nil, "", shadowDoc{}
+	}
+	return client, shadowURI, doc
+}
+
+func (s *Server) hover(uri string, line, char int) any {
+	text, ok := s.docs[uri]
+	if !ok {
+		return nil
+	}
+	client, shadowURI, doc := s.syncShadow(uri, text)
+	if client == nil {
+		return nil
+	}
+	shadowCol := char + doc.ColDeltas[line]
+	if shadowCol < 0 {
+		shadowCol = 0
+	}
+	res, err := client.Hover(shadowURI, line, shadowCol)
+	if err != nil {
+		return nil
+	}
+	return res
+}
+
+func (s *Server) definition(uri string, line, char int) any {
+	text, ok := s.docs[uri]
+	if !ok {
+		return nil
+	}
+	client, shadowURI, doc := s.syncShadow(uri, text)
+	if client == nil {
+		return nil
+	}
+	shadowCol := char + doc.ColDeltas[line]
+	if shadowCol < 0 {
+		shadowCol = 0
+	}
+	res, err := client.Definition(shadowURI, line, shadowCol)
+	if err != nil {
+		return nil
+	}
+	return res
 }
 
 func (s *Server) complete(uri string, line, char int) []completionItem {
@@ -320,7 +414,7 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 	}
 
 	// 3. Directives `@...`
-	if strings.HasSuffix(trimmed, "@") || strings.Contains(trimmed, "@") {
+	if strings.HasSuffix(trimmed, "@") || (strings.Contains(trimmed, "@") && !strings.Contains(trimmed, "@js") && !strings.Contains(trimmed, "@style")) {
 		return []completionItem{
 			{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "go(\n\t$0\n)", InsertTextFormat: 2},
 			{Label: "@js(...)", Kind: 15, Detail: "Run browser JS (fire-and-forget)", InsertText: "js($0)", InsertTextFormat: 2},
@@ -329,16 +423,39 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 		}
 	}
 
-	// 4. General GoX snippets & shortcuts
-	return []completionItem{
-		{Label: "export component", Kind: 15, Detail: "Define an exported GoX component", InsertText: "export component ${1:Name}($2) {\n\treturn (\n\t\t<div>$0</div>\n\t)\n}", InsertTextFormat: 2},
-		{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
-		{Label: "from ... use { ... }", Kind: 15, Detail: "Import GoX components via _mod.gox", InsertText: "from \"${1:ui}\" use { $0 }", InsertTextFormat: 2},
-		{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
-		{Label: "@js(...)", Kind: 15, Detail: "Run browser JS", InsertText: "@js($0)", InsertTextFormat: 2},
-		{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "@style(\n\t$0\n)", InsertTextFormat: 2},
-		{Label: "gox/styles", Kind: 9, Detail: "Flutter-inspired typed Go styling package", InsertText: `"gox/styles"`},
+	// 4. Query `gopls` on the line-preserving shadow `.go` file
+	var items []completionItem
+	if client, shadowURI, doc := s.syncShadow(uri, text); client != nil {
+		shadowCol := char + doc.ColDeltas[line]
+		if shadowCol < 0 {
+			shadowCol = 0
+		}
+		if goItems, err := client.Complete(shadowURI, line, shadowCol); err == nil {
+			items = append(items, goItems...)
+		}
 	}
+
+	// After a dot (e.g. `fmt.`, `styles.`, `styles.Colors.`), return ONLY Go completions without GoX snippet noise
+	if isMemberAccessPrefix(curLine) {
+		return items
+	}
+
+	// 5. Merge GoX-specific snippets & shortcuts
+	items = append(items,
+		completionItem{Label: "export component", Kind: 15, Detail: "Define an exported GoX component", InsertText: "export component ${1:Name}($2) {\n\treturn (\n\t\t<div>$0</div>\n\t)\n}", InsertTextFormat: 2},
+		completionItem{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
+		completionItem{Label: "from ... use { ... }", Kind: 15, Detail: "Import GoX components via _mod.gox", InsertText: "from \"${1:ui}\" use { $0 }", InsertTextFormat: 2},
+		completionItem{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
+		completionItem{Label: "@js(...)", Kind: 15, Detail: "Run browser JS", InsertText: "@js($0)", InsertTextFormat: 2},
+		completionItem{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "@style(\n\t$0\n)", InsertTextFormat: 2},
+		completionItem{Label: "gox/styles", Kind: 9, Detail: "Flutter-inspired typed Go styling package", InsertText: `"gox/styles"`},
+	)
+	return items
+}
+
+func isMemberAccessPrefix(curLine string) bool {
+	trimmed := strings.TrimRight(curLine, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+	return strings.HasSuffix(trimmed, ".")
 }
 
 func exportedComponentsInDir(dir string) []completionItem {

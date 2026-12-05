@@ -203,35 +203,8 @@ func (b *Builder) findRootGox() (string, error) {
 	return "", fmt.Errorf("no entrypoint found: create core/App.gox or declare `root -> \"...\"` in _mod.gox")
 }
 
-// ensureAutoMain generates `.gox/go.mod` and `.gox/main.go` mounting the root component.
-func (b *Builder) ensureAutoMain() error {
-	rootPath, err := b.findRootGox()
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(rootPath)
-	if err != nil {
-		return err
-	}
-	astFile, err := parser.Parse(string(data))
-	if err != nil {
-		return fmt.Errorf("parse root %s: %w", rootPath, err)
-	}
-
-	var rootComp *parser.Component
-	for _, c := range astFile.Components {
-		if c.Exported {
-			rootComp = c
-			break
-		}
-	}
-	if rootComp == nil {
-		return fmt.Errorf("root file %s has no `export component`", rootPath)
-	}
-	if len(rootComp.Params) > 0 {
-		return fmt.Errorf("root component %s() must take no parameters", rootComp.Name)
-	}
-
+// EnsureGoMod creates `.gox/` and writes `.gox/go.mod` (inheriting any optional root `go.mod` & `go.sum`).
+func (b *Builder) EnsureGoMod() error {
 	if err := os.MkdirAll(b.WorkDir, 0o755); err != nil {
 		return err
 	}
@@ -266,7 +239,39 @@ func (b *Builder) ensureAutoMain() error {
 	}
 
 	goModPath := filepath.Join(b.WorkDir, "go.mod")
-	if err := writeIfChanged(goModPath, []byte(goModBuf.String())); err != nil {
+	return writeIfChanged(goModPath, []byte(goModBuf.String()))
+}
+
+// ensureAutoMain generates `.gox/go.mod` and `.gox/main.go` mounting the root component.
+func (b *Builder) ensureAutoMain() error {
+	rootPath, err := b.findRootGox()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(rootPath)
+	if err != nil {
+		return err
+	}
+	astFile, err := parser.Parse(string(data))
+	if err != nil {
+		return fmt.Errorf("parse root %s: %w", rootPath, err)
+	}
+
+	var rootComp *parser.Component
+	for _, c := range astFile.Components {
+		if c.Exported {
+			rootComp = c
+			break
+		}
+	}
+	if rootComp == nil {
+		return fmt.Errorf("root file %s has no `export component`", rootPath)
+	}
+	if len(rootComp.Params) > 0 {
+		return fmt.Errorf("root component %s() must take no parameters", rootComp.Name)
+	}
+
+	if err := b.EnsureGoMod(); err != nil {
 		return err
 	}
 

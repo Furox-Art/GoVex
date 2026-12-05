@@ -1,9 +1,11 @@
 package lsp
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,4 +122,194 @@ export component App() {
 	if !foundSprintf {
 		t.Errorf("expected error.Sprintf diagnostic mapped to line 6, got: %+v", diags)
 	}
+}
+
+func TestBuildShadowGo(t *testing.T) {
+	goxSrc := `mod App
+
+import (
+    "fmt"
+    "gox/pkg/styles"
+    "./app.css"
+)
+
+@style(
+    body { color: red; }
+)
+
+export component App() {
+    state count = 0
+    msg := fmt.Sprintf("hi %d", count)
+    next := @js[string](window.prompt("name", $msg))
+    return (
+        <div>
+            <h1>{next}</h1>
+        </div>
+    )
+}`
+	doc := buildShadowGo(goxSrc)
+	origLines := strings.Split(goxSrc, "\n")
+	shadowLines := strings.Split(doc.Code, "\n")
+	if len(origLines) != len(shadowLines) {
+		t.Fatalf("line count mismatch: orig=%d shadow=%d\n%s", len(origLines), len(shadowLines), doc.Code)
+	}
+	if doc.Module != "App" {
+		t.Errorf("Module = %q, want App", doc.Module)
+	}
+	if !strings.Contains(doc.Code, `"github.com/newoxanamerym/GoX/pkg/styles"`) {
+		t.Errorf("expected rewritten gox/pkg/styles import in shadow:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, "count := 0") {
+		t.Errorf("expected state rewritten to `count := 0` in shadow:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, "(*new(string))") {
+		t.Errorf("expected @js[string] rewritten to (*new(string)) in shadow:\n%s", doc.Code)
+	}
+}
+
+func TestGoplsProxyCompletionAndHover(t *testing.T) {
+	if findGopls() == "" {
+		t.Skip("gopls binary not installed")
+	}
+
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	_ = os.MkdirAll(coreDir, 0o755)
+
+	appSrc := `mod App
+
+import (
+    "fmt"
+    "gox/styles"
+)
+
+export component App() {
+    msg := fmt.
+    st := styles.Style{
+        Bg: styles.Colors.
+    }
+    return (
+        <div style={st}><h1>{msg}</h1></div>
+    )
+}
+`
+	appPath := filepath.Join(coreDir, "App.gox")
+	_ = os.WriteFile(appPath, []byte(appSrc), 0o644)
+	appURI := "file://" + appPath
+
+	pr, pw := io.Pipe()
+	var outBuf bytes.Buffer
+	outDone := make(chan struct{})
+
+	// Read responses concurrently using another pipe
+	rr, rw := io.Pipe()
+	srv := NewServer(pr, rw)
+	go func() {
+		_ = srv.Serve()
+		_ = rw.Close()
+	}()
+
+	writeRPC := func(msg map[string]any) {
+		b, _ := json.Marshal(msg)
+		_, _ = fmt.Fprintf(pw, "Content-Length: %d\r\n\r\n%s", len(b), b)
+	}
+
+	respCh := make(chan map[string]any, 16)
+	go func() {
+		br := bufio.NewReader(rr)
+		for {
+			frame, err := readLSPFrame(br)
+			if err != nil {
+				close(outDone)
+				return
+			}
+			var m map[string]any
+			if json.Unmarshal(frame, &m) == nil && m["id"] != nil {
+				respCh <- m
+			}
+			outBuf.Write(frame)
+		}
+	}()
+
+	waitResp := func(wantID float64) map[string]any {
+		t.Helper()
+		for m := range respCh {
+			if id, ok := m["id"].(float64); ok && id == wantID {
+				return m
+			}
+		}
+		t.Fatalf("did not receive response id=%.0f", wantID)
+		return nil
+	}
+
+	writeRPC(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	waitResp(1)
+
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "textDocument/didOpen",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI, "text": appSrc},
+		},
+	})
+
+	// 1. Completion after `fmt.` (line 8, char 15: `    msg := fmt.`)
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "textDocument/completion",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI},
+			"position":     map[string]any{"line": 8, "character": 15},
+		},
+	})
+	comp1, _ := json.Marshal(waitResp(2))
+	if !strings.Contains(string(comp1), `"Sprintf"`) {
+		t.Errorf("expected `Sprintf` completion from gopls after `fmt.`, got:\n%s", string(comp1))
+	}
+
+	// 2. Send didChange fixing line 8 so Go parser reaches lines 9-10 cleanly, then test `styles.Colors.` and Hover
+	appSrc2 := strings.Replace(appSrc, "msg := fmt.", `msg := fmt.Sprintf("hi")`, 1)
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "textDocument/didChange",
+		"params": map[string]any{
+			"textDocument":   map[string]any{"uri": appURI},
+			"contentChanges": []map[string]any{{"text": appSrc2}},
+		},
+	})
+
+	// Completion after `styles.Colors.` (line 10, char 26: `        Bg: styles.Colors.`)
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "textDocument/completion",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI},
+			"position":     map[string]any{"line": 10, "character": 26},
+		},
+	})
+	comp2, _ := json.Marshal(waitResp(3))
+	if !strings.Contains(string(comp2), `"Red600"`) {
+		t.Errorf("expected `Red600` completion from gopls after `styles.Colors.`, got:\n%s", string(comp2))
+	}
+
+	// 3. Hover on `styles.Style` (line 9, char 19)
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "textDocument/hover",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI},
+			"position":     map[string]any{"line": 9, "character": 19},
+		},
+	})
+	hoverResp, _ := json.Marshal(waitResp(4))
+	if !strings.Contains(string(hoverResp), "Style") {
+		t.Errorf("expected hover info for `styles.Style` from gopls, got:\n%s", string(hoverResp))
+	}
+
+	writeRPC(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+	_ = pw.Close()
+	<-outDone
 }

@@ -1,7 +1,6 @@
 const vscode = require("vscode");
 const { spawn } = require("child_process");
 const fs = require("fs");
-const path = require("path");
 
 let proc = null;
 let diagCollection = null;
@@ -34,7 +33,7 @@ function sendRequest(method, params) {
     const timer = setTimeout(() => {
       pending.delete(id);
       resolve(null);
-    }, 2000);
+    }, 6000);
     pending.set(id, (res) => {
       clearTimeout(timer);
       resolve(res);
@@ -154,6 +153,7 @@ function findMatchingParen(text, openIdx) {
 function extractZones(text) {
   const cssRanges = [];
   const jsRanges = [];
+  const goBlockRanges = [];
   const htmlRanges = [];
 
   // 1. @style(...)
@@ -173,7 +173,15 @@ function extractZones(text) {
     jsRanges.push([openIdx + 1, closeIdx]);
   }
 
-  // 3. return (...) HTML views
+  // 3. @go(...) inside HTML
+  const goRe = /@go\s*\(/g;
+  while ((m = goRe.exec(text)) !== null) {
+    const openIdx = m.index + m[0].length - 1;
+    const closeIdx = findMatchingParen(text, openIdx);
+    goBlockRanges.push([openIdx + 1, closeIdx]);
+  }
+
+  // 4. return (...) HTML views
   const retRe = /\breturn\s*\(/g;
   while ((m = retRe.exec(text)) !== null) {
     const openIdx = m.index + m[0].length - 1;
@@ -181,7 +189,7 @@ function extractZones(text) {
     htmlRanges.push([openIdx + 1, closeIdx]);
   }
 
-  return { cssRanges, jsRanges, htmlRanges };
+  return { cssRanges, jsRanges, goBlockRanges, htmlRanges };
 }
 
 function inRanges(offset, ranges) {
@@ -189,7 +197,7 @@ function inRanges(offset, ranges) {
 }
 
 function detectCursorZone(text, offset) {
-  const { cssRanges, jsRanges, htmlRanges } = extractZones(text);
+  const { cssRanges, jsRanges, goBlockRanges, htmlRanges } = extractZones(text);
   if (inRanges(offset, cssRanges)) return { zone: "css", ranges: cssRanges };
   if (inRanges(offset, jsRanges)) return { zone: "js", ranges: jsRanges };
   if (inRanges(offset, htmlRanges)) {
@@ -200,16 +208,28 @@ function detectCursorZone(text, offset) {
     if (lastOpen > lastClose) {
       return { zone: "go", ranges: [] };
     }
+    if (inRanges(offset, goBlockRanges)) {
+      // Check if cursor is inside `<tag>` inside `@go(...)`, otherwise Go
+      const lastLt = before.lastIndexOf("<");
+      const lastGt = before.lastIndexOf(">");
+      if (lastLt > lastGt) {
+        return { zone: "html", ranges: htmlRanges };
+      }
+      return { zone: "go", ranges: [] };
+    }
     return { zone: "html", ranges: htmlRanges };
   }
   return { zone: "go", ranges: [] };
 }
 
 async function forwardVirtualCompletion(doc, pos, ext, maskedText) {
-  const vUri = vscode.Uri.parse(`gox-embedded://embedded${encodeURIComponent(doc.uri.path)}.${ext}`);
+  const vUri = vscode.Uri.parse(
+    `gox-embedded://embedded${encodeURIComponent(doc.uri.path)}.${ext}`
+  );
   virtualContents.set(vUri.toString(), maskedText);
   virtualChanged.fire(vUri);
   try {
+    await vscode.workspace.openTextDocument(vUri);
     const res = await vscode.commands.executeCommand(
       "vscode.executeCompletionItemProvider",
       vUri,
@@ -222,67 +242,50 @@ async function forwardVirtualCompletion(doc, pos, ext, maskedText) {
   }
 }
 
-// Forward Go completions to the official Go extension (`gopls`) via the Vex-generated `.gox/gen/` file
-async function forwardGoCompletion(doc, pos) {
-  const filePath = doc.uri.fsPath;
-  if (!filePath || !filePath.endsWith(".gox")) return [];
+const lspKindMap = {
+  1: vscode.CompletionItemKind.Text,
+  2: vscode.CompletionItemKind.Method,
+  3: vscode.CompletionItemKind.Function,
+  4: vscode.CompletionItemKind.Constructor,
+  5: vscode.CompletionItemKind.Field,
+  6: vscode.CompletionItemKind.Variable,
+  7: vscode.CompletionItemKind.Class,
+  8: vscode.CompletionItemKind.Interface,
+  9: vscode.CompletionItemKind.Module,
+  10: vscode.CompletionItemKind.Property,
+  11: vscode.CompletionItemKind.Unit,
+  12: vscode.CompletionItemKind.Value,
+  13: vscode.CompletionItemKind.Enum,
+  14: vscode.CompletionItemKind.Keyword,
+  15: vscode.CompletionItemKind.Snippet,
+  16: vscode.CompletionItemKind.Color,
+  17: vscode.CompletionItemKind.File,
+  18: vscode.CompletionItemKind.Reference,
+  20: vscode.CompletionItemKind.EnumMember,
+  21: vscode.CompletionItemKind.Constant,
+  22: vscode.CompletionItemKind.Struct,
+  24: vscode.CompletionItemKind.Operator,
+  25: vscode.CompletionItemKind.TypeParameter,
+};
 
-  const text = doc.getText();
-  const modMatch = text.match(/^\s*mod\s+([a-zA-Z_][a-zA-Z0-9_]*)/m);
-  if (!modMatch) return [];
-  const modName = modMatch[1];
-  const genBase = path.basename(filePath, ".gox").toLowerCase() + "_gox.go";
-
-  // Search up for `.gox/gen/<mod>/<base>_gox.go` or `gen/<mod>/<base>_gox.go`
-  let dir = path.dirname(filePath);
-  let genPath = null;
-  for (let i = 0; i < 5; i++) {
-    const c1 = path.join(dir, ".gox", "gen", modName, genBase);
-    const c2 = path.join(dir, "gen", modName, genBase);
-    if (fs.existsSync(c1)) {
-      genPath = c1;
-      break;
-    }
-    if (fs.existsSync(c2)) {
-      genPath = c2;
-      break;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+function toVSCodeCompletionItem(it) {
+  const ci = new vscode.CompletionItem(it.label);
+  ci.detail = it.detail;
+  if (it.documentation) {
+    ci.documentation = new vscode.MarkdownString(it.documentation);
   }
-  if (!genPath) return [];
-
-  try {
-    const genText = fs.readFileSync(genPath, "utf8");
-    const genLines = genText.split("\n");
-    const curLineTrim = doc.lineAt(pos.line).text.slice(0, pos.character).trim();
-    if (!curLineTrim) return [];
-
-    // Locate matching line in generated Go file to query `gopls`
-    const prefix = curLineTrim.slice(0, Math.min(curLineTrim.length, 24));
-    let targetLine = -1;
-    for (let i = 0; i < genLines.length; i++) {
-      if (genLines[i].includes(prefix)) {
-        targetLine = i;
-        break;
-      }
-    }
-    if (targetLine === -1) return [];
-
-    const genLineStr = genLines[targetLine];
-    const col = genLineStr.indexOf(prefix) + curLineTrim.length;
-    const genUri = vscode.Uri.file(genPath);
-    const res = await vscode.commands.executeCommand(
-      "vscode.executeCompletionItemProvider",
-      genUri,
-      new vscode.Position(targetLine, Math.min(col, genLineStr.length))
-    );
-    if (!res) return [];
-    return Array.isArray(res) ? res : res.items || [];
-  } catch {
-    return [];
+  if (it.filterText) ci.filterText = it.filterText;
+  if (it.sortText) ci.sortText = it.sortText;
+  if (it.insertText) {
+    ci.insertText =
+      it.insertTextFormat === 2
+        ? new vscode.SnippetString(it.insertText)
+        : it.insertText;
   }
+  if (it.kind && lspKindMap[it.kind] !== undefined) {
+    ci.kind = lspKindMap[it.kind];
+  }
+  return ci;
 }
 
 function activate(context) {
@@ -335,7 +338,6 @@ function activate(context) {
 
           const results = [];
 
-          // 1. Forward to VS Code's built-in HTML / CSS / JS / Go (`gopls`) extensions
           if (zone === "css") {
             const masked = maskKeepRanges(text, ranges);
             results.push(...(await forwardVirtualCompletion(doc, pos, "css", masked)));
@@ -345,29 +347,18 @@ function activate(context) {
           } else if (zone === "html") {
             const masked = maskKeepRanges(text, ranges);
             results.push(...(await forwardVirtualCompletion(doc, pos, "html", masked)));
-          } else if (zone === "go") {
-            results.push(...(await forwardGoCompletion(doc, pos)));
           }
 
-          // 2. Merge GoX-specific completions from `gox lsp` (@go, @js, @style, from...use)
-          const res = await sendRequest("textDocument/completion", {
-            textDocument: { uri: doc.uri.toString() },
-            position: { line: pos.line, character: pos.character },
-          });
-          if (res && Array.isArray(res.items)) {
-            for (const it of res.items) {
-              const ci = new vscode.CompletionItem(it.label);
-              ci.detail = it.detail;
-              if (it.insertText) {
-                ci.insertText =
-                  it.insertTextFormat === 2
-                    ? new vscode.SnippetString(it.insertText)
-                    : it.insertText;
+          // Query `gox lsp` (proxies `gopls` for Go zone + GoX directives/from-imports)
+          if (zone === "go" || doc.lineAt(pos.line).text.slice(0, pos.character).includes("@")) {
+            const res = await sendRequest("textDocument/completion", {
+              textDocument: { uri: doc.uri.toString() },
+              position: { line: pos.line, character: pos.character },
+            });
+            if (res && Array.isArray(res.items)) {
+              for (const it of res.items) {
+                results.push(toVSCodeCompletionItem(it));
               }
-              if (it.kind === 9) ci.kind = vscode.CompletionItemKind.Module;
-              else if (it.kind === 7) ci.kind = vscode.CompletionItemKind.Class;
-              else if (it.kind === 15) ci.kind = vscode.CompletionItemKind.Snippet;
-              results.push(ci);
             }
           }
 
@@ -381,7 +372,50 @@ function activate(context) {
       "<",
       " ",
       ":"
-    )
+    ),
+    vscode.languages.registerHoverProvider("gox", {
+      async provideHover(doc, pos) {
+        const res = await sendRequest("textDocument/hover", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !res.contents) return null;
+        let md = "";
+        if (typeof res.contents === "string") {
+          md = res.contents;
+        } else if (res.contents.value) {
+          md = res.contents.value;
+        } else if (Array.isArray(res.contents)) {
+          md = res.contents
+            .map((c) => (typeof c === "string" ? c : c.value || ""))
+            .join("\n\n");
+        }
+        if (!md) return null;
+        return new vscode.Hover(new vscode.MarkdownString(md));
+      },
+    }),
+    vscode.languages.registerDefinitionProvider("gox", {
+      async provideDefinition(doc, pos) {
+        const res = await sendRequest("textDocument/definition", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res) return null;
+        const locs = Array.isArray(res) ? res : [res];
+        return locs
+          .filter((l) => l && l.uri && l.range)
+          .map(
+            (l) =>
+              new vscode.Location(
+                vscode.Uri.parse(l.uri),
+                new vscode.Range(
+                  new vscode.Position(l.range.start.line, l.range.start.character),
+                  new vscode.Position(l.range.end.line, l.range.end.character)
+                )
+              )
+          );
+      },
+    })
   );
 }
 

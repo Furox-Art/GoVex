@@ -1,0 +1,315 @@
+package lsp
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// shadowDoc is a line-preserving Go translation of a .gox file so `gopls` can provide
+// live completion, hover, and go-to-definition even while the user is mid-typing incomplete Go code.
+type shadowDoc struct {
+	Module    string
+	Code      string
+	ColDeltas map[int]int // 0-based line -> column shift (shadowCol = goxCol + delta)
+}
+
+var (
+	reModDecl       = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
+	reExportComp    = regexp.MustCompile(`^(\s*)export\s+component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
+	reLocalComp     = regexp.MustCompile(`^(\s*)component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
+	reStateTyped    = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
+	reStateInferred = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reFromImport    = regexp.MustCompile(`^\s*from\s+"`)
+	reCSSImport     = regexp.MustCompile(`^\s*"[^"]+\.css"\s*$`)
+	reGoxStyleImp   = regexp.MustCompile(`"(gox/(?:pkg/)?(styles|runtime|server))"`)
+	reJSTyped       = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
+	reJSUntyped     = regexp.MustCompile(`@js\(`)
+)
+
+// buildShadowGo transforms a .gox file into a line-for-line Go file for `gopls`.
+// Every Go line preserves its exact line number (and tracks column delta if a prefix changed length).
+func buildShadowGo(goxText string) shadowDoc {
+	lines := strings.Split(goxText, "\n")
+	out := make([]string, len(lines))
+	deltas := make(map[int]int)
+	modName := "main"
+
+	inStyleBlock := false
+	styleParenDepth := 0
+
+	inHTMLReturn := false
+	htmlParenDepth := 0
+	inGoBlock := false
+	goBlockParenDepth := 0
+
+	for i, raw := range lines {
+		line := raw
+
+		// 1. Track multi-line @style(...) blocks -> replace with comments to preserve line numbers
+		if inStyleBlock {
+			styleParenDepth += countParenDelta(line)
+			out[i] = "// @style"
+			if styleParenDepth <= 0 {
+				inStyleBlock = false
+			}
+			continue
+		}
+		if idx := strings.Index(line, "@style("); idx != -1 {
+			styleParenDepth = countParenDelta(line[idx:])
+			out[i] = "// @style"
+			if styleParenDepth > 0 {
+				inStyleBlock = true
+			}
+			continue
+		}
+
+		// 2. Inside HTML `return (...)` block
+		if inHTMLReturn {
+			trimmed := strings.TrimSpace(line)
+
+			// Check if we're inside `@go(...)` within HTML
+			if inGoBlock {
+				goBlockParenDepth += countParenDelta(line)
+				if goBlockParenDepth <= 0 {
+					inGoBlock = false
+					out[i] = "// end @go"
+					continue
+				}
+				// Strip any inline JSX tags inside @go(...) while keeping Go statements & {expr}
+				if strings.HasPrefix(trimmed, "<") {
+					out[i] = extractGoExprStatements(line)
+				} else {
+					out[i] = line
+				}
+				continue
+			}
+
+			if idx := strings.Index(line, "@go("); idx != -1 {
+				goBlockParenDepth = countParenDelta(line[idx:])
+				out[i] = "// @go"
+				if goBlockParenDepth > 0 {
+					inGoBlock = true
+				}
+				continue
+			}
+
+			htmlParenDepth += countParenDelta(line)
+			if htmlParenDepth <= 0 {
+				inHTMLReturn = false
+				out[i] = "}"
+				continue
+			}
+
+			// Extract Go expressions `{expr}` on HTML lines so variables aren't marked unused
+			out[i] = extractGoExprStatements(line)
+			continue
+		}
+
+		// 3. `mod <name>` -> `package <name>`
+		if m := reModDecl.FindStringSubmatch(line); m != nil {
+			modName = m[3]
+			newLine := m[1] + "package" + m[2] + m[3]
+			deltas[i] = len(newLine) - len(line)
+			out[i] = newLine
+			continue
+		}
+
+		// 4. `from "..." use ...` -> comment (resolved by Vex)
+		if reFromImport.MatchString(line) {
+			out[i] = "// " + line
+			continue
+		}
+
+		// 5. CSS import inside `import (...)` -> comment
+		if reCSSImport.MatchString(line) {
+			out[i] = "// " + line
+			continue
+		}
+
+		// 6. Rewrite shorthand `gox/styles` / `gox/pkg/styles` -> full module path
+		if reGoxStyleImp.MatchString(line) {
+			line = reGoxStyleImp.ReplaceAllStringFunc(line, func(match string) string {
+				sub := reGoxStyleImp.FindStringSubmatch(match)
+				if len(sub) >= 3 {
+					return fmt.Sprintf(`"github.com/newoxanamerym/GoX/pkg/%s"`, sub[2])
+				}
+				return match
+			})
+			out[i] = line
+			continue
+		}
+
+		// 7. `export component Name(...) {` -> `func Name(...) {`
+		if m := reExportComp.FindStringSubmatch(line); m != nil {
+			newLine := m[1] + "func" + m[2] + m[3] + "(" + m[4]
+			deltas[i] = len(newLine) - len(line)
+			out[i] = newLine
+			continue
+		}
+		if m := reLocalComp.FindStringSubmatch(line); m != nil {
+			newLine := m[1] + "func" + m[2] + m[3] + "(" + m[4]
+			deltas[i] = len(newLine) - len(line)
+			out[i] = newLine
+			continue
+		}
+
+		// 8. `state name = expr` -> `name := expr`
+		if m := reStateInferred.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + m[3] + " := "
+			origBeforeInit := line[:len(line)-len(m[4])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[4]
+			continue
+		}
+		if m := reStateTyped.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + "var " + m[3] + " " + strings.TrimSpace(m[4]) + " = "
+			origBeforeInit := line[:len(line)-len(m[5])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[5]
+			continue
+		}
+
+		// 9. `return (` starting HTML block -> `_ = func() {`
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "return (") || trimmed == "return(" {
+			inHTMLReturn = true
+			htmlParenDepth = countParenDelta(line)
+			out[i] = "_ = func() {"
+			continue
+		}
+
+		// 10. Single-line early return JSX: `return <p ...>...</p>` -> `return`
+		if strings.HasPrefix(trimmed, "return <") {
+			out[i] = "return"
+			continue
+		}
+
+		// 11. Replace `@js[T](...)` and `@js(...)` on Go lines so `gopls` parses valid Go
+		if strings.Contains(line, "@js") {
+			out[i] = sanitizeJSOnGoLine(line)
+			continue
+		}
+
+		out[i] = line
+	}
+
+	return shadowDoc{
+		Module:    modName,
+		Code:      strings.Join(out, "\n"),
+		ColDeltas: deltas,
+	}
+}
+
+func countParenDelta(s string) int {
+	delta := 0
+	inStr := byte(0)
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inStr != 0 {
+			if ch == '\\' && inStr != '`' {
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			break
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '(' {
+			delta++
+		} else if ch == ')' {
+			delta--
+		}
+	}
+	return delta
+}
+
+// sanitizeJSOnGoLine replaces `@js[T](...)` with `(*new(T))` and `@js(...)` with `_ = 0`.
+func sanitizeJSOnGoLine(line string) string {
+	if m := reJSTyped.FindStringSubmatchIndex(line); m != nil {
+		retType := line[m[2]:m[3]]
+		openIdx := m[1] - 1
+		closeIdx := findMatchingParenIdx(line, openIdx)
+		return line[:m[0]] + "(*new(" + retType + "))" + line[closeIdx+1:]
+	}
+	if m := reJSUntyped.FindStringIndex(line); m != nil {
+		openIdx := m[1] - 1
+		closeIdx := findMatchingParenIdx(line, openIdx)
+		return line[:m[0]] + "_ = 0" + line[closeIdx+1:]
+	}
+	return line
+}
+
+func findMatchingParenIdx(s string, openIdx int) int {
+	depth := 1
+	inStr := byte(0)
+	for i := openIdx + 1; i < len(s); i++ {
+		ch := s[i]
+		if inStr != 0 {
+			if ch == '\\' && inStr != '`' {
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '(' {
+			depth++
+		} else if ch == ')' {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(s) - 1
+}
+
+// extractGoExprStatements pulls simple Go identifiers/expressions inside `{...}` on an HTML line
+// (skipping `@js(...)`, arrow functions `=>`, and ternary `? :`) so `gopls` knows local variables are used.
+func extractGoExprStatements(line string) string {
+	var stmts []string
+	for i := 0; i < len(line); i++ {
+		if line[i] != '{' {
+			continue
+		}
+		depth := 1
+		start := i + 1
+		j := start
+		for j < len(line) && depth > 0 {
+			if line[j] == '{' {
+				depth++
+			} else if line[j] == '}' {
+				depth--
+			}
+			j++
+		}
+		if depth != 0 {
+			break
+		}
+		expr := strings.TrimSpace(line[start : j-1])
+		i = j - 1
+		if expr == "" || strings.Contains(expr, "@js") || strings.Contains(expr, "=>") || strings.Contains(expr, "?") {
+			continue
+		}
+		stmts = append(stmts, "_ = ("+expr+")")
+	}
+	if len(stmts) == 0 {
+		return ""
+	}
+	return strings.Join(stmts, "; ")
+}
