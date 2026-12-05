@@ -4,12 +4,12 @@ from "nonexist" use { NonexistComponent }
 
 import(
     "fmt"
-    "gox/pkg/styles"
+    "gox/styles"
 )
 
 export component App() {
     msg := fmt.Sprintf("Hello World, from %s !", "GoX")
-
+ 
     mainStyle := styles.Style{
         Bg:      styles.Colors.Red600,
         Padding: styles.EdgeAll(styles.Px(20)),
@@ -18,6 +18,10 @@ export component App() {
         TextAlign: "center",
         Color:   styles.Colors.White,
     }
+
+    @js(
+        console.log("Hello World, from GoX !")
+    )
 
     return (
         <div style={mainStyle} class="main">

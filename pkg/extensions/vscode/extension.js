@@ -1,6 +1,9 @@
 const vscode = require("vscode");
 const { spawn } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 let proc = null;
 let diagCollection = null;
@@ -8,9 +11,10 @@ let nextId = 1;
 const pending = new Map();
 let readBuf = Buffer.alloc(0);
 
-// Virtual document store for VS Code's native HTML, CSS, and JS language servers
+// Virtual document store for VS Code's native HTML and CSS language servers
 const virtualContents = new Map();
 const virtualChanged = new vscode.EventEmitter();
+const tempJSFiles = new Set();
 
 function findGoxBinary() {
   const candidates = ["gox", "/usr/local/bin/gox"];
@@ -124,6 +128,62 @@ function maskKeepRanges(text, ranges) {
   return chars.join("");
 }
 
+function buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges) {
+  const chars = Array.from(text, (ch) => (ch === "\n" || ch === "\r" ? ch : " "));
+  for (const [start, end] of htmlRanges) {
+    for (let i = start; i < end && i < text.length; i++) {
+      chars[i] = text[i];
+    }
+  }
+  // Blank out `@js(...)` regions inside HTML attributes so HTML parser stays clean
+  for (const [start, end] of jsRanges) {
+    const s = Math.max(0, start - 4);
+    for (let i = s; i <= end && i < text.length; i++) {
+      if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+    }
+  }
+  // Blank out Go statements inside `@go(...)` while preserving JSX `<tag>...</tag>` lines
+  for (const [start, end] of goBlockRanges) {
+    let i = start;
+    while (i < end && i < text.length) {
+      let lineEnd = text.indexOf("\n", i);
+      if (lineEnd === -1 || lineEnd > end) lineEnd = end;
+      const lineStr = text.slice(i, lineEnd);
+      if (!lineStr.trimStart().startsWith("<")) {
+        for (let k = i; k < lineEnd; k++) {
+          if (chars[k] !== "\n" && chars[k] !== "\r") chars[k] = " ";
+        }
+      }
+      i = lineEnd + 1;
+    }
+  }
+  return chars.join("");
+}
+
+function buildMaskedJS(text, jsRanges) {
+  const chars = Array.from(text, (ch) => (ch === "\n" || ch === "\r" ? ch : " "));
+  for (const [start, end] of jsRanges) {
+    for (let i = start; i < end && i < text.length; i++) {
+      chars[i] = text[i];
+    }
+    // Replace `$var` / `$err.Error()` inside JS range with same-length valid JS identifier
+    const slice = text.slice(start, end);
+    const dollarRe = /\$([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*(?:\(\))?)/g;
+    let m;
+    while ((m = dollarRe.exec(slice)) !== null) {
+      const absStart = start + m.index;
+      for (let k = 0; k < m[0].length; k++) {
+        const c = m[0][k];
+        chars[absStart + k] = /[a-zA-Z0-9_]/.test(c) ? c : "_";
+      }
+    }
+    if (end < chars.length && chars[end] === " ") {
+      chars[end] = ";";
+    }
+  }
+  return chars.join("");
+}
+
 function findMatchingParen(text, openIdx) {
   let depth = 1;
   let inStr = null;
@@ -192,53 +252,168 @@ function extractZones(text) {
   return { cssRanges, jsRanges, goBlockRanges, htmlRanges };
 }
 
-function inRanges(offset, ranges) {
-  return ranges.some(([s, e]) => offset >= s && offset <= e);
+function findEnclosingRange(offset, ranges) {
+  for (const r of ranges) {
+    if (offset >= r[0] && offset <= r[1]) return r;
+  }
+  return null;
+}
+
+function hasUnclosedBraceInSlice(slice) {
+  let depth = 0;
+  let inStr = null;
+  for (let i = 0; i < slice.length; i++) {
+    const ch = slice[i];
+    if (inStr) {
+      if (ch === "\\" && inStr !== "`") {
+        i++;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+  }
+  return depth > 0;
 }
 
 function detectCursorZone(text, offset) {
-  const { cssRanges, jsRanges, goBlockRanges, htmlRanges } = extractZones(text);
-  if (inRanges(offset, cssRanges)) return { zone: "css", ranges: cssRanges };
-  if (inRanges(offset, jsRanges)) return { zone: "js", ranges: jsRanges };
-  if (inRanges(offset, htmlRanges)) {
-    // Check if cursor is inside `{...}` Go interpolation within HTML
-    const before = text.slice(0, offset);
-    const lastOpen = before.lastIndexOf("{");
-    const lastClose = before.lastIndexOf("}");
-    if (lastOpen > lastClose) {
-      return { zone: "go", ranges: [] };
-    }
-    if (inRanges(offset, goBlockRanges)) {
-      // Check if cursor is inside `<tag>` inside `@go(...)`, otherwise Go
-      const lastLt = before.lastIndexOf("<");
-      const lastGt = before.lastIndexOf(">");
-      if (lastLt > lastGt) {
-        return { zone: "html", ranges: htmlRanges };
-      }
-      return { zone: "go", ranges: [] };
-    }
-    return { zone: "html", ranges: htmlRanges };
+  const zones = extractZones(text);
+  const { cssRanges, jsRanges, goBlockRanges, htmlRanges } = zones;
+
+  if (findEnclosingRange(offset, cssRanges)) {
+    return { zone: "css", ...zones };
   }
-  return { zone: "go", ranges: [] };
+  if (findEnclosingRange(offset, jsRanges)) {
+    return { zone: "js", ...zones };
+  }
+
+  const enclosingHTML = findEnclosingRange(offset, htmlRanges);
+  if (enclosingHTML) {
+    const enclosingGo = findEnclosingRange(offset, goBlockRanges);
+    if (enclosingGo) {
+      const goBefore = text.slice(enclosingGo[0], offset);
+      // Inside a JSX element `<tag ...>` within `@go(...)`
+      const lastLt = goBefore.lastIndexOf("<");
+      const lastGt = goBefore.lastIndexOf(">");
+      if (lastLt > lastGt) {
+        return { zone: "html", ...zones };
+      }
+      // Inside a JSX line `{expr}` interpolation vs Go statement
+      const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
+      const lineBefore = text.slice(lineStart, offset);
+      if (lineBefore.trimStart().startsWith("<")) {
+        if (hasUnclosedBraceInSlice(lineBefore)) {
+          return { zone: "go", ...zones };
+        }
+        return { zone: "html", ...zones };
+      }
+      return { zone: "go", ...zones };
+    }
+
+    // Slice ONLY from the start of the enclosing `return (` HTML block, not file offset 0!
+    const htmlBefore = text.slice(enclosingHTML[0], offset);
+    if (hasUnclosedBraceInSlice(htmlBefore)) {
+      return { zone: "go", ...zones };
+    }
+    return { zone: "html", ...zones };
+  }
+
+  return { zone: "go", ...zones };
 }
 
-async function forwardVirtualCompletion(doc, pos, ext, maskedText) {
+async function openVirtualDoc(doc, ext, langId, maskedText) {
   const vUri = vscode.Uri.parse(
-    `gox-embedded://embedded${encodeURIComponent(doc.uri.path)}.${ext}`
+    `gox-embedded://${ext}/${encodeURIComponent(doc.uri.path)}.${ext}`
   );
   virtualContents.set(vUri.toString(), maskedText);
   virtualChanged.fire(vUri);
+  let vDoc = await vscode.workspace.openTextDocument(vUri);
+  if (vDoc.languageId !== langId) {
+    vDoc = await vscode.languages.setTextDocumentLanguage(vDoc, langId);
+  }
+  return vDoc.uri;
+}
+
+async function forwardVirtualCompletion(doc, pos, ext, langId, maskedText, triggerChar) {
   try {
-    await vscode.workspace.openTextDocument(vUri);
+    const targetUri = await openVirtualDoc(doc, ext, langId, maskedText);
     const res = await vscode.commands.executeCommand(
       "vscode.executeCompletionItemProvider",
-      vUri,
-      pos
+      targetUri,
+      pos,
+      triggerChar
     );
     if (!res) return [];
     return Array.isArray(res) ? res : res.items || [];
   } catch {
     return [];
+  }
+}
+
+async function forwardVirtualHover(doc, pos, ext, langId, maskedText) {
+  try {
+    const targetUri = await openVirtualDoc(doc, ext, langId, maskedText);
+    const res = await vscode.commands.executeCommand(
+      "vscode.executeHoverProvider",
+      targetUri,
+      pos
+    );
+    if (Array.isArray(res) && res.length > 0) return res[0];
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// TypeScript's JS language server (`tsserver`) requires a real `file://` URI on disk
+function writeTempJSFile(doc, jsText) {
+  const tmpDir = path.join(os.tmpdir(), "gox-lsp-js");
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const hash = crypto.createHash("sha1").update(doc.uri.path).digest("hex").slice(0, 12);
+  const tmpPath = path.join(tmpDir, `${hash}.js`);
+  fs.writeFileSync(tmpPath, jsText, "utf8");
+  tempJSFiles.add(tmpPath);
+  return vscode.Uri.file(tmpPath);
+}
+
+async function forwardJSCompletion(doc, pos, jsRanges, triggerChar) {
+  try {
+    const jsText = buildMaskedJS(doc.getText(), jsRanges);
+    const jsUri = writeTempJSFile(doc, jsText);
+    await vscode.workspace.openTextDocument(jsUri);
+    const res = await vscode.commands.executeCommand(
+      "vscode.executeCompletionItemProvider",
+      jsUri,
+      pos,
+      triggerChar
+    );
+    if (!res) return [];
+    return Array.isArray(res) ? res : res.items || [];
+  } catch {
+    return [];
+  }
+}
+
+async function forwardJSHover(doc, pos, jsRanges) {
+  try {
+    const jsText = buildMaskedJS(doc.getText(), jsRanges);
+    const jsUri = writeTempJSFile(doc, jsText);
+    await vscode.workspace.openTextDocument(jsUri);
+    const res = await vscode.commands.executeCommand(
+      "vscode.executeHoverProvider",
+      jsUri,
+      pos
+    );
+    if (Array.isArray(res) && res.length > 0) return res[0];
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -292,7 +467,7 @@ function activate(context) {
   diagCollection = vscode.languages.createDiagnosticCollection("gox");
   context.subscriptions.push(diagCollection);
 
-  // Register virtual document provider for native HTML, CSS, and JS completion forwarding
+  // Register virtual document provider for native HTML and CSS completion/hover forwarding
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider("gox-embedded", {
       onDidChange: virtualChanged.event,
@@ -331,22 +506,29 @@ function activate(context) {
     vscode.languages.registerCompletionItemProvider(
       "gox",
       {
-        async provideCompletionItems(doc, pos) {
+        async provideCompletionItems(doc, pos, _token, ctx) {
           const text = doc.getText();
           const offset = doc.offsetAt(pos);
-          const { zone, ranges } = detectCursorZone(text, offset);
+          const triggerChar = ctx ? ctx.triggerCharacter : undefined;
+          const info = detectCursorZone(text, offset);
+          const { zone, cssRanges, jsRanges, goBlockRanges, htmlRanges } = info;
 
           const results = [];
 
           if (zone === "css") {
-            const masked = maskKeepRanges(text, ranges);
-            results.push(...(await forwardVirtualCompletion(doc, pos, "css", masked)));
+            const masked = maskKeepRanges(text, cssRanges);
+            results.push(
+              ...(await forwardVirtualCompletion(doc, pos, "css", "css", masked, triggerChar))
+            );
           } else if (zone === "js") {
-            const masked = maskKeepRanges(text, ranges);
-            results.push(...(await forwardVirtualCompletion(doc, pos, "js", masked)));
+            results.push(
+              ...(await forwardJSCompletion(doc, pos, jsRanges, triggerChar))
+            );
           } else if (zone === "html") {
-            const masked = maskKeepRanges(text, ranges);
-            results.push(...(await forwardVirtualCompletion(doc, pos, "html", masked)));
+            const masked = buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges);
+            results.push(
+              ...(await forwardVirtualCompletion(doc, pos, "html", "html", masked, triggerChar))
+            );
           }
 
           // Query `gox lsp` (proxies `gopls` for Go zone + GoX directives/from-imports)
@@ -375,6 +557,29 @@ function activate(context) {
     ),
     vscode.languages.registerHoverProvider("gox", {
       async provideHover(doc, pos) {
+        const text = doc.getText();
+        const offset = doc.offsetAt(pos);
+        const { zone, cssRanges, jsRanges, goBlockRanges, htmlRanges } = detectCursorZone(
+          text,
+          offset
+        );
+
+        if (zone === "css") {
+          return forwardVirtualHover(doc, pos, "css", "css", maskKeepRanges(text, cssRanges));
+        }
+        if (zone === "html") {
+          return forwardVirtualHover(
+            doc,
+            pos,
+            "html",
+            "html",
+            buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges)
+          );
+        }
+        if (zone === "js") {
+          return forwardJSHover(doc, pos, jsRanges);
+        }
+
         const res = await sendRequest("textDocument/hover", {
           textDocument: { uri: doc.uri.toString() },
           position: { line: pos.line, character: pos.character },
@@ -425,6 +630,12 @@ function deactivate() {
     proc.kill();
     proc = null;
   }
+  for (const tmp of tempJSFiles) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+  }
+  tempJSFiles.clear();
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, detectCursorZone, extractZones };
