@@ -4,8 +4,9 @@
   "description": "Syntax highlighting for GoX (.gox) components and _mod.gox files",
   "version": "0.0.1",
   "publisher": "newoxanamerym",
+  "icon": "icons/gox-extension-256.png",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.80.0"
   },
   "main": "./extension.js",
   "activationEvents": [
@@ -25,7 +26,11 @@
         "extensions": [
           ".gox"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/gox-fichier-clair.svg",
+          "dark": "./icons/gox-fichier-sombre.svg"
+        }
       }
     ],
     "grammars": [
