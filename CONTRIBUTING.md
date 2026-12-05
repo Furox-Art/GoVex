@@ -1,6 +1,6 @@
-# Contributing to GoX
+# Contributing to GoVex
 
-Thank you for your interest in contributing to GoX. GoX is an early-stage project, and bug reports, design discussions, tests, documentation improvements, and pull requests are all welcome.
+Thank you for your interest in contributing to GoVex. GoVex is an early-stage project, and bug reports, design discussions, tests, documentation improvements, and pull requests are all welcome.
 
 ---
 
@@ -38,8 +38,8 @@ internal/parser  ->  internal/vex  ->  pkg/runtime  ->  pkg/server (+ client.js)
 Prerequisites: **Go 1.22+** (optional `gopls` on `PATH` for full LSP proxy tests).
 
 ```bash
-git clone https://github.com/newoxanamerym/GoX.git
-cd GoX
+git clone https://github.com/newoxanamerym/GoVex.git
+cd GoVex
 
 # Run vetting and the full test suite with the race detector
 go vet ./...
@@ -52,7 +52,7 @@ bash scripts/release.sh
 To smoke-test an example app locally:
 
 ```bash
-go run ./cmd/gox dev examples/taskboard --port 3000
+go run ./cmd/govex dev examples/taskboard --port 3000
 ```
 
 ---

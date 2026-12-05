@@ -46,15 +46,15 @@ export component App() {
 
 ## Strict Import Separation
 
-GoX enforces a strict boundary between **Go packages** and **GoX modules / CSS assets**:
+GoVex enforces a strict boundary between **Go packages** and **GoVex modules / CSS assets**:
 
 ### Go Imports (`import`)
-Reserved strictly for Go packages (standard library packages, modules declared in `go.mod`, and `gox/styles`):
+Reserved strictly for Go packages (standard library packages, modules declared in `go.mod`, and `govex/styles`):
 
 ```go
 import (
     "strings"
-    "gox/styles"
+    "govex/styles"
     "myapp/core/services"
 )
 ```
@@ -143,7 +143,7 @@ Vex and the LSP emit structured diagnostics across `.gox` and `_mod.gox` files:
 | `E002` | Error | `_mod.gox` alias used inside a Go `import` statement. |
 | `E003` | Error | `.css` file or relative path (`./`, `../`) used inside a Go `import` statement. |
 | `E004` | Error | Invalid or missing `.css` file in `from "<alias>" use "<file>.css"`. |
-| `E010` | Error | Reserved GoX package alias in `_mod.gox` (e.g. `styles`, `runtime`, `server`). |
+| `E010` | Error | Reserved GoVex package alias in `_mod.gox` (e.g. `styles`, `runtime`, `server`). |
 | `E011` | Error | Alias conflicts with a Go standard library package name in `_mod.gox`. |
 | `E012` | Error | Alias name in `_mod.gox` is not lowercase. |
 | `E013` | Error | Duplicate alias definition in `_mod.gox`. |

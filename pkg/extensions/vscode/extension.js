@@ -18,18 +18,17 @@ const tempJSFiles = new Set();
 
 function findGoxBinary() {
   const isWin = process.platform === "win32";
-  const govexBin = isWin ? "govex.exe" : "govex";
-  const goxBin = isWin ? "gox.exe" : "gox";
-  const candidates = isWin
-    ? [govexBin, goxBin]
-    : ["/usr/local/bin/govex", govexBin, "/usr/local/bin/gox", goxBin];
-  for (const c of candidates) {
-    if (!c.includes("/") || fs.existsSync(c)) {
-      if (c === govexBin || c === goxBin) continue;
-      return c;
+  const names = isWin ? ["govex.exe", "gox.exe"] : ["govex", "gox"];
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  if (!isWin) pathDirs.push("/usr/local/bin");
+
+  for (const name of names) {
+    for (const dir of pathDirs) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) return full;
     }
   }
-  return govexBin;
+  return names[0];
 }
 
 function sendRPC(msg) {

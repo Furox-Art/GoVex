@@ -1,21 +1,21 @@
 # Styling and Responsive Design
 
-GoX provides four styling mechanisms, led by `gox/styles` — a typed, pure-Go styling system that compiles responsive breakpoints, pseudo-states, dark mode, and CSS container queries into native CSS with **zero JavaScript overhead**.
+GoVex provides four styling mechanisms, led by `govex/styles` — a typed, pure-Go styling system that compiles responsive breakpoints, pseudo-states, dark mode, and CSS container queries into native CSS with **zero JavaScript overhead**.
 
 ---
 
 ## Styling Approaches
 
-1. **Typed Go styles (`import "gox/styles"`)**: Compose reusable, type-checked `styles.Style` structs directly in Go.
+1. **Typed Go styles (`import "govex/styles"`)**: Compose reusable, type-checked `styles.Style` structs directly in Go.
 2. **Scoped CSS blocks (`@style(...)`)**: Embed plain CSS inside any `.gox` component or file header.
 3. **External stylesheets (`from "css" use "app.css"`)**: Load `.css` files declared via `_mod.gox` aliases.
 4. **Standard HTML `class="..."`**: Use any external or utility CSS class names normally.
 
 ---
 
-## Responsive by Design (`gox/styles`)
+## Responsive by Design (`govex/styles`)
 
-When a `styles.Style` contains only static declarations, GoX writes a plain inline `style="..."` attribute.
+When a `styles.Style` contains only static declarations, GoVex writes a plain inline `style="..."` attribute.
 
 When a style defines any responsive rule, interactive state, dark-mode override, or container query (`HasRules() == true`), Vex and `pkg/runtime` automatically:
 

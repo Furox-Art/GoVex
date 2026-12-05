@@ -1,6 +1,6 @@
 # Architecture
 
-GoX splits responsibilities cleanly between **compile-time code generation** (Vex), **minimal browser transport** (a ~3 KB JS client + WebSocket server), and **pure Go runtime reconciliation**.
+GoVex splits responsibilities cleanly between **compile-time code generation** (Vex), **minimal browser transport** (a ~3 KB JS client + WebSocket server), and **pure Go runtime reconciliation**.
 
 ---
 
@@ -39,17 +39,17 @@ GoX splits responsibilities cleanly between **compile-time code generation** (Ve
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/gox` | CLI entrypoint (`dev`, `build`, `lsp`, `parse`, `compile`). |
+| `cmd/govex` | CLI entrypoint (`dev`, `build`, `lsp`, `parse`, `compile`). |
 | `internal/parser` | Lexer/parser for `.gox` files (`mod`, `from`, `import`, `component`, `state`, HTML/JSX, `@go`, `@js`, `@style`). |
 | `internal/modfile` | Parser and validator for `_mod.gox` / `_mods.gox` alias manifests (`E010`–`E021`, `W022`). |
 | `internal/vex` | `.gox` -> `.go` transpiler, import & cycle validation (`E001`–`E032`), sibling component resolution, and event/HTML emission. |
 | `internal/diag` | Canonical structured diagnostics (`file:line:col Code message + hints`) and Levenshtein suggestions. |
-| `internal/cli` | Incremental builder, `.gox/_sdk` extractor, reverse-proxy hot-reload dev server (`gox dev`), and error overlay HTML. |
-| `internal/lsp` | GoX Language Server over stdio + line-preserving shadow `.go` translator + `gopls` proxy. |
+| `internal/cli` | Incremental builder, `.gox/_sdk` extractor, reverse-proxy hot-reload dev server (`govex dev`), and error overlay HTML. |
+| `internal/lsp` | GoVex Language Server over stdio + line-preserving shadow `.go` translator + `gopls` proxy. |
 | `pkg/runtime` | Per-session `Context`, child reconciliation (`MountChild`, `PropsSig`, pruning), HTML escaping, and dynamic style registry. |
 | `pkg/server` | HTTP SSR handler, pure Go RFC 6455 WebSocket engine (`ws.go`), live patching, and embedded `client.js` DOM morphing. |
 | `pkg/styles` | Typed Flutter-inspired `Style` struct, deterministic responsive CSS compiler (`CompileClass`), and layout helpers. |
-| `pkg/embed.go` | `//go:embed` archive of `pkg/runtime`, `pkg/server`, and `pkg/styles` so standalone `gox` binaries require no external repo checkout. |
+| `pkg/embed.go` | `//go:embed` archive of `pkg/runtime`, `pkg/server`, and `pkg/styles` so standalone `govex` binaries require no external repo checkout. |
 
 ---
 
@@ -67,10 +67,10 @@ During each render pass in `wsSession.pushPatch` and `handleIndex`:
 
 ## Embedded SDK
 
-Standalone `gox` binaries embed the runtime, server, and styles packages via `pkg/embed.go`. When building a user project outside the GoX source repository, `internal/cli/builder.go` extracts those sources into `.gox/_sdk/` and wires `.gox/go.mod` with:
+Standalone `govex` binaries embed the runtime, server, and styles packages via `pkg/embed.go`. When building a user project outside the GoVex source repository, `internal/cli/builder.go` extracts those sources into `.gox/_sdk/` and wires `.gox/go.mod` with:
 
 ```go
-replace github.com/newoxanamerym/GoX => ./_sdk
+replace github.com/newoxanamerym/GoVex => ./_sdk
 ```
 
 User projects that also contain a root `go.mod` automatically have their module path, `require` directives, and `go.sum` merged into `.gox/go.mod`.
