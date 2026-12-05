@@ -45,7 +45,7 @@ Move-Item .\gox-windows-amd64.exe C:\Tools\gox.exe
 ### Run the TaskBoard Demo
 ```bash
 cd taskboard
-gox dev
+gox dev [--port PORT]
 ```
 Open **http://localhost:3000** in your browser and try:
 1. Adding tasks (buffered `<input bind={input} />` synced on submit).
@@ -66,16 +66,20 @@ gox build
 
 To get the exact same IDE experience shown in the demo video (Go/HTML/CSS/JS syntax highlighting, live `gopls` autocomplete/hover/`Ctrl+Click`, Vex error diagnostics `E001`–`E032`, and custom `.gox` file icons):
 
-1. **Install `gopls`** (official Go language server) and ensure it is on your `PATH` (or `$GOPATH/bin`):
+1. **Install the official Go extension for VS Code** (required by `gox_ext.vsix` for Go syntax highlighting `source.go` and Go tooling):
+   ```bash
+   code --install-extension golang.go
+   ```
+2. **Install `gopls`** (official Go language server) and ensure it is on your `PATH` (or `$GOPATH/bin`):
    ```bash
    go install golang.org/x/tools/gopls@latest
    ```
-2. **Install the GoX VS Code extension** (`gox_ext.vsix` from Releases):
+3. **Install the GoX VS Code extension** (`gox_ext.vsix` from Releases):
    ```bash
    code --install-extension gox_ext.vsix --force
    ```
-3. **Reload VS Code** (`Ctrl+Shift+P` → `Developer: Reload Window`).
-4. *(Optional)* To show the custom `.gox` & `_mod.gox` icons in the Explorer, run `Ctrl+Shift+P` → `Preferences: File Icon Theme` → **GoX File Icons**.
+4. **Reload VS Code** (`Ctrl+Shift+P` → `Developer: Reload Window`).
+5. *(Optional)* To show the custom `.gox` & `_mod.gox` icons in the Explorer, run `Ctrl+Shift+P` → `Preferences: File Icon Theme` → **GoX File Icons**.
 
 ---
 

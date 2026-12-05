@@ -149,7 +149,7 @@ func RenderErrorOverlayHTML(stage, message string) string {
     </div>
     <pre>%s</pre>
     <div class="footer">
-      <span><span class="dot"></span>En attente d'une correction — rechargement automatique actif</span>
+      <span><span class="dot"></span>Waiting for a fix</span>
       <span>gox dev</span>
     </div>
   </div>
