@@ -1,12 +1,16 @@
 # GoX generated/dev artifacts
 .gox/
 dist/
+tasks.json
 
 # Go build outputs
 /gox
 *.exe
 *.test
 *.out
+
+# Node / extension dev artifacts
+node_modules/
 
 # IDE / OS
 .DS_Store

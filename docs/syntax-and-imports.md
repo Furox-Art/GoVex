@@ -1,0 +1,155 @@
+# Syntax and Imports
+
+This document specifies `.gox` file structure, module imports, reactivity, the three `@` boundary directives, and compiler diagnostics.
+
+---
+
+## Anatomy of a `.gox` File
+
+A `.gox` file is divided into four sections in top-to-bottom order:
+
+```go
+mod app
+
+from "ui" use { Header, Badge }
+from "css" use "app.css"
+
+import (
+    "strings"
+    "myapp/core/services"
+)
+
+export component App() {
+    // 1. Standard Go setup logic & state declarations
+    state count = 0
+
+    onInc := func() {
+        count++
+    }
+
+    // 2. HTML/JSX return view
+    return (
+        <div>
+            <Header title="GoX" />
+            <button type="button" onClick={onInc}>Count: {count}</button>
+        </div>
+    )
+}
+```
+
+1. **`mod <name>`**: Declares the Go package name for generated `.go` output.
+2. **`from "<alias>" use ...`**: Imports GoX components or `.css` stylesheets using aliases defined in `_mod.gox`.
+3. **`import (...)` / `import "..."`**: Standard Go package imports only.
+4. **`export component Name(params...)` / `component Name(params...)`**: Component definitions containing standard Go logic, `state` declarations, event handlers, and a required `return (...)` view.
+
+---
+
+## Strict Import Separation
+
+GoX enforces a strict boundary between **Go packages** and **GoX modules / CSS assets**:
+
+### Go Imports (`import`)
+Reserved strictly for Go packages (standard library packages, modules declared in `go.mod`, and `gox/styles`):
+
+```go
+import (
+    "strings"
+    "gox/styles"
+    "myapp/core/services"
+)
+```
+
+Relative paths (`./...`, `../...`), `_mod.gox` aliases, and `.css` paths inside `import` are rejected by Vex (`E002` / `E003`).
+
+### `_mod.gox` Path Aliases
+Declare project-local component and stylesheet directories in `_mod.gox` (or `_mods.gox`) at the project root:
+
+```text
+map {
+    root -> "./core/App.gox"
+    ui   -> "./core/components/"
+    css  -> "./core/styles/"
+}
+```
+
+### Importing GoX Components (`from`)
+
+```go
+// Named component imports (optional `as` alias)
+from "ui" use { Header, Badge as StatusBadge }
+
+// Module namespace import (`<ui.Header />`)
+from "ui" use ui
+```
+
+Components living inside the **same directory and `mod <name>`** can call one another directly without a `from` import (e.g. `<Hero />` inside another `mod ui` file).
+
+### Importing CSS Stylesheets (`from`)
+
+```go
+// Single stylesheet from the `css` alias in `_mod.gox`
+from "css" use "app.css"
+
+// Multiple stylesheets from the same alias
+from "css" use { "reset.css", "theme.css" }
+```
+
+---
+
+## State, Events, and Bindings
+
+- **Reactive state**:
+  ```go
+  state items = store.List()
+  state input string = ""
+  ```
+- **Two-way form binding**:
+  ```html
+  <input bind={input} placeholder="Search..." />
+  ```
+  Values sync on input in the browser and flush cleanly with the next server event or explicit interaction without interrupting typing focus.
+- **Server-side handlers**:
+  - Handler reference: `<button onClick={onSave}>Save</button>`
+  - Inline Go lambda: `<button onClick={() => onToggle(task.ID)}>Toggle</button>`
+  - Form submit: `<form onSubmit={onSave}>...</form>`
+- **Client-only events**:
+  ```html
+  <button onClick={@js(document.body.classList.toggle("dark"))}>Toggle Theme</button>
+  ```
+  Runs directly in the browser with zero WebSocket round-trip.
+
+---
+
+## The Three `@` Bridges
+
+| Directive | Purpose | Example |
+| --- | --- | --- |
+| `@go(...)` | Embed native Go control flow (`for`, `if`, `switch`, local vars) inside HTML. | `@go(for _, item := range items { <li>{item.Title}</li> })` |
+| `@js(...)` / `@js[T](...)` | Execute browser JS from Go logic with explicit `$var` injection. | `name := @js[string](window.prompt("Rename:", $current))` |
+| `@style(...)` | Declare CSS rules directly inside a `.gox` file (module-level or component-level). | `@style( .card { padding: 16px; } )` |
+
+Only variables prefixed with `$` inside `@js(...)` are serialized and forwarded to the client, preventing accidental leakage of server-side objects such as database handles or tokens.
+
+---
+
+## Diagnostic Codes
+
+Vex and the LSP emit structured diagnostics across `.gox` and `_mod.gox` files:
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `E000` | Error | `.gox` syntax or parse error. |
+| `E001` | Error | Unknown `_mod.gox` alias or missing `.gox` module in `from "..." use ...`. |
+| `E002` | Error | `_mod.gox` alias used inside a Go `import` statement. |
+| `E003` | Error | `.css` file or relative path (`./`, `../`) used inside a Go `import` statement. |
+| `E004` | Error | Invalid or missing `.css` file in `from "<alias>" use "<file>.css"`. |
+| `E010` | Error | Reserved GoX package alias in `_mod.gox` (e.g. `styles`, `runtime`, `server`). |
+| `E011` | Error | Alias conflicts with a Go standard library package name in `_mod.gox`. |
+| `E012` | Error | Alias name in `_mod.gox` is not lowercase. |
+| `E013` | Error | Duplicate alias definition in `_mod.gox`. |
+| `E020` | Error | Target path in `_mod.gox` does not exist on disk. |
+| `E021` | Error | Absolute path or path escaping project root (`..`) in `_mod.gox`. |
+| `W022` | Warning | Multiple aliases in `_mod.gox` point to the exact same path. |
+| `E030` | Error | `mod <name>` declaration mismatches the `_mod.gox` directory alias or expected module. |
+| `E031` | Error | Referenced component is not exported (`export component`) or not found. |
+| `E032` | Error | Circular dependency detected across GoX modules. |
