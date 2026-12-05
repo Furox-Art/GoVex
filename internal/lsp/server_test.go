@@ -127,10 +127,11 @@ export component App() {
 func TestBuildShadowGo(t *testing.T) {
 	goxSrc := `mod App
 
+from "css" use "app.css"
+
 import (
     "fmt"
     "gox/pkg/styles"
-    "./app.css"
 )
 
 @style(
@@ -552,5 +553,53 @@ export component Header() { return <h1 /> }
 	items = srv.complete(appURI, 1, len(`from "nonexist" use `))
 	if len(items) != 0 {
 		t.Fatalf("expected 0 completions for unknown alias `nonexist`, got: %+v", items)
+	}
+}
+
+func TestStrictImportDiagnosticsAndCSSLSP(t *testing.T) {
+	dir := t.TempDir()
+	stylesDir := filepath.Join(dir, "core", "styles")
+	_ = os.MkdirAll(stylesDir, 0o755)
+	cssPath := filepath.Join(stylesDir, "app.css")
+	_ = os.WriteFile(cssPath, []byte("body { color: #111; }"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map { css -> "./core/styles/" }`), 0o644)
+
+	appPath := filepath.Join(dir, "core", "App.gox")
+	appURI := pathToFileURI(appPath)
+
+	// 1. CSS inside Go `import (...)` must trigger E003
+	badDoc := `mod app
+
+import (
+    "./styles/app.css"
+)
+
+export component App() { return <div /> }
+`
+	diags := ValidateDocument(appPath, badDoc)
+	foundE003 := false
+	for _, d := range diags {
+		if d.Code == "E003" {
+			foundE003 = true
+		}
+	}
+	if !foundE003 {
+		t.Fatalf("expected E003 diagnostic for CSS in Go import, got: %+v", diags)
+	}
+
+	// 2. Completion inside `from "css" use "` lists `app.css`
+	srv := NewServer(bytes.NewBuffer(nil), io.Discard)
+	srv.docs[appURI] = "mod app\nfrom \"css\" use \"\n"
+	items := srv.complete(appURI, 1, len(`from "css" use "`))
+	if len(items) != 1 || items[0].Label != "app.css" {
+		t.Fatalf("expected [app.css] completion, got: %+v", items)
+	}
+
+	// 3. Ctrl+Click (definition) on `from "css" use "app.css"` jumps to app.css
+	srv.docs[appURI] = "mod app\nfrom \"css\" use \"app.css\"\nexport component App() { return <div /> }\n"
+	def := srv.definition(appURI, 1, len(`from "css" use "app`))
+	raw, _ := json.Marshal(def)
+	if !strings.Contains(string(raw), pathToFileURI(cssPath)) {
+		t.Fatalf("expected definition to point to %s, got: %s", pathToFileURI(cssPath), string(raw))
 	}
 }

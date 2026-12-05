@@ -481,3 +481,35 @@ export component App() { return <div /> }
 		}
 	})
 }
+
+func TestSameModuleSiblingComponentResolution(t *testing.T) {
+	dir := t.TempDir()
+	uiDir := filepath.Join(dir, "core", "components")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(uiDir, "Hero.gox"), []byte(`mod ui
+export component Hero() { return <h1>Hero</h1> }
+`), 0o644)
+	mainPath := filepath.Join(uiDir, "Main.gox")
+	_ = os.WriteFile(mainPath, []byte(`mod ui
+export component Main() { return <div><Hero /></div> }
+`), 0o644)
+
+	outDir := filepath.Join(dir, "gen")
+	outPath, err := CompileFile(mainPath, outDir, DefaultOptions())
+	if err != nil {
+		t.Fatalf("CompileFile failed: %v", err)
+	}
+	codeBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(codeBytes)
+	if !strings.Contains(code, "NewHero(ctx)") {
+		t.Errorf("expected same-module sibling component call NewHero(ctx), got:\n%s", code)
+	}
+	if strings.Contains(code, `data-gox-component="Hero"`) {
+		t.Errorf("unexpected fallback data-gox-component=\"Hero\" in generated code:\n%s", code)
+	}
+}

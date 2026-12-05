@@ -691,6 +691,20 @@ func (c *compiler) diagFile() string {
 func (c *compiler) validateAndResolveImports() error {
 	var errs diag.List
 
+	// Register components in the same module (current file + sibling .gox files in SourceDir)
+	for _, comp := range c.file.Components {
+		c.compSymbols[comp.Name] = "New" + comp.Name
+	}
+	if c.opts.SourceDir != "" {
+		if mods := scanGoxModules(c.opts.SourceDir); len(mods) > 0 {
+			if sameMod, ok := mods[c.file.Module]; ok {
+				for compName := range sameMod.Components {
+					c.compSymbols[compName] = "New" + compName
+				}
+			}
+		}
+	}
+
 	// Strictly reserve `import (...)` / `import "..."` for Go packages (reject CSS & relative imports)
 	for _, goImp := range c.file.GoImports {
 		lower := strings.ToLower(goImp.Path)
