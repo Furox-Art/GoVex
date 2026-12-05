@@ -3,9 +3,21 @@ mod App
 import "gox/styles"
 
 export component App() {
+    
+
+    // Programmatic styling
     titleStyle := styles.Style{
         Color: styles.Colors.Red600,
     }
+
+    // CSS-based styling
+    @style(
+        span{
+            text-align: center;
+            display: block;
+        }
+    )
+
 
     return (
         <div>

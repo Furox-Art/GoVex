@@ -491,3 +491,66 @@ export component App() {
 	_ = pw.Close()
 	<-outDone
 }
+
+func TestFromCompletionScoping(t *testing.T) {
+	srv := NewServer(bytes.NewBuffer(nil), io.Discard)
+
+	// 1. Project WITHOUT _mod.gox: `from "ui" use ` must return empty (no @go/@js/state noise!)
+	noModDir := t.TempDir()
+	noModURI := "file://" + filepath.Join(noModDir, "core", "App.gox")
+	srv.docs[noModURI] = "mod App\nfrom \"ui\" use \n"
+	items := srv.complete(noModURI, 1, len(`from "ui" use `))
+	if len(items) != 0 {
+		t.Fatalf("expected 0 completions on `from` without _mod.gox, got: %+v", items)
+	}
+
+	// 2. Project WITH _mod.gox
+	dir := t.TempDir()
+	uiDir := filepath.Join(dir, "core", "components")
+	_ = os.MkdirAll(uiDir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map { ui -> "./core/components/" }`), 0o644)
+	_ = os.WriteFile(filepath.Join(uiDir, "Header.gox"), []byte(`mod ui
+export component Header() { return <h1 /> }
+`), 0o644)
+
+	appURI := "file://" + filepath.Join(dir, "core", "App.gox")
+
+	// 2a. `from "` -> returns ["ui"]
+	srv.docs[appURI] = "mod App\nfrom \"\n"
+	items = srv.complete(appURI, 1, len(`from "`))
+	if len(items) != 1 || items[0].Label != "ui" {
+		t.Fatalf("expected [ui] on `from \"`, got: %+v", items)
+	}
+
+	// 2b. `from "ui" use { ` -> returns ["Header"]
+	srv.docs[appURI] = "mod App\nfrom \"ui\" use { \n"
+	items = srv.complete(appURI, 1, len(`from "ui" use { `))
+	if len(items) != 1 || items[0].Label != "Header" {
+		t.Fatalf("expected [Header] on `from \"ui\" use { `, got: %+v", items)
+	}
+
+	// 2c. `from "ui" use ` (no brace) -> returns ["ui", "{ ... }"] and NO @go/@js/state
+	srv.docs[appURI] = "mod App\nfrom \"ui\" use \n"
+	items = srv.complete(appURI, 1, len(`from "ui" use `))
+	foundUI, foundBraces, foundNoise := false, false, false
+	for _, it := range items {
+		switch it.Label {
+		case "ui":
+			foundUI = true
+		case "{ ... }":
+			foundBraces = true
+		case "@go(...)", "@js(...)", "state", "export component":
+			foundNoise = true
+		}
+	}
+	if !foundUI || !foundBraces || foundNoise {
+		t.Fatalf("unexpected items on `from \"ui\" use `: %+v", items)
+	}
+
+	// 2d. `from "nonexist" use ` -> returns 0 items
+	srv.docs[appURI] = "mod App\nfrom \"nonexist\" use \n"
+	items = srv.complete(appURI, 1, len(`from "nonexist" use `))
+	if len(items) != 0 {
+		t.Fatalf("expected 0 completions for unknown alias `nonexist`, got: %+v", items)
+	}
+}

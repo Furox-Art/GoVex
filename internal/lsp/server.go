@@ -543,28 +543,56 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 	}
 	trimmed := strings.TrimSpace(curLine)
 
-	// 1. Inside `from "<cursor>` -> suggest _mod.gox aliases
-	if strings.HasPrefix(trimmed, `from "`) && strings.Count(trimmed, `"`) == 1 && mf != nil {
-		var items []completionItem
-		for _, alias := range mf.AliasNames() {
-			items = append(items, completionItem{
-				Label:  alias,
-				Kind:   9,
-				Detail: "GoX alias -> " + mf.Aliases[alias],
-			})
+	// 1-2. Strictly scope `from ... use ...` lines to `_mod.gox` (never fall through to Go/GoX snippets)
+	if strings.HasPrefix(trimmed, "from ") || trimmed == "from" {
+		if mf == nil {
+			return nil
 		}
-		return items
-	}
-
-	// 2. Inside `from "<alias>" use { <cursor>` -> suggest exported components in that alias
-	if strings.HasPrefix(trimmed, `from "`) && strings.Contains(trimmed, "use") && mf != nil {
-		parts := strings.SplitN(trimmed, `"`, 3)
-		if len(parts) >= 2 {
-			alias := parts[1]
-			if targetDir, err := mf.Resolve(alias); err == nil {
+		// Inside `from "<cursor>` -> suggest _mod.gox aliases
+		if strings.HasPrefix(trimmed, `from "`) && strings.Count(trimmed, `"`) == 1 {
+			var items []completionItem
+			for _, alias := range mf.AliasNames() {
+				items = append(items, completionItem{
+					Label:  alias,
+					Kind:   9,
+					Detail: "GoX alias -> " + mf.Aliases[alias],
+				})
+			}
+			return items
+		}
+		// Inside `from "<alias>" use ...` -> resolve targetDir from _mod.gox
+		if strings.HasPrefix(trimmed, `from "`) && strings.Contains(trimmed, " use") {
+			parts := strings.SplitN(trimmed, `"`, 3)
+			if len(parts) < 3 {
+				return nil
+			}
+			targetDir, err := mf.Resolve(parts[1])
+			if err != nil {
+				return nil
+			}
+			afterUse := parts[2]
+			if strings.Contains(afterUse, "{") {
 				return exportedComponentsInDir(targetDir)
 			}
+			items := modulesInDir(targetDir)
+			if exports := exportedComponentsInDir(targetDir); len(exports) > 0 {
+				items = append(items, completionItem{
+					Label:            "{ ... }",
+					Kind:             15,
+					Detail:           "Import specific exported components",
+					InsertText:       "{ $0 }",
+					InsertTextFormat: 2,
+				})
+			}
+			return items
 		}
+		// After `from "ui" ` before `use`
+		if strings.Count(trimmed, `"`) >= 2 && !strings.Contains(trimmed, "use") {
+			return []completionItem{
+				{Label: "use", Kind: 14, Detail: "Import components or module from GoX alias"},
+			}
+		}
+		return nil
 	}
 
 	// 3. Directives `@...`
@@ -598,12 +626,84 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 	items = append(items,
 		completionItem{Label: "export component", Kind: 15, Detail: "Define an exported GoX component", InsertText: "export component ${1:Name}($2) {\n\treturn (\n\t\t<div>$0</div>\n\t)\n}", InsertTextFormat: 2},
 		completionItem{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
-		completionItem{Label: "from ... use { ... }", Kind: 15, Detail: "Import GoX components via _mod.gox", InsertText: "from \"${1:ui}\" use { $0 }", InsertTextFormat: 2},
 		completionItem{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
 		completionItem{Label: "@js(...)", Kind: 15, Detail: "Run browser JS", InsertText: "@js($0)", InsertTextFormat: 2},
 		completionItem{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "@style(\n\t$0\n)", InsertTextFormat: 2},
-		completionItem{Label: "gox/styles", Kind: 9, Detail: "Flutter-inspired typed Go styling package", InsertText: `"gox/styles"`},
 	)
+	if mf != nil {
+		items = append(items, completionItem{
+			Label:            "from ... use { ... }",
+			Kind:             15,
+			Detail:           "Import GoX components via _mod.gox",
+			InsertText:       "from \"${1:ui}\" use { $0 }",
+			InsertTextFormat: 2,
+		})
+	}
+	if isInsideGoImportBlock(lines, line, curLine) {
+		items = append(items, completionItem{
+			Label:      "gox/styles",
+			Kind:       9,
+			Detail:     "Flutter-inspired typed Go styling package",
+			InsertText: `"gox/styles"`,
+		})
+	}
+	return items
+}
+
+func isInsideGoImportBlock(lines []string, line int, curLine string) bool {
+	if strings.HasPrefix(strings.TrimSpace(curLine), "import") {
+		return true
+	}
+	inBlock := false
+	for i := 0; i <= line && i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(t, "import") && strings.Contains(t, "(") {
+			inBlock = true
+			continue
+		}
+		if inBlock && t == ")" {
+			inBlock = false
+		}
+	}
+	return inBlock
+}
+
+func modulesInDir(dir string) []completionItem {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var items []completionItem
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		f, err := parser.Parse(string(data))
+		if err != nil || f.Module == "" || seen[f.Module] {
+			continue
+		}
+		hasExport := false
+		for _, c := range f.Components {
+			if c.Exported {
+				hasExport = true
+				break
+			}
+		}
+		if !hasExport {
+			continue
+		}
+		seen[f.Module] = true
+		items = append(items, completionItem{
+			Label:  f.Module,
+			Kind:   9,
+			Detail: fmt.Sprintf("GoX module (mod %s)", f.Module),
+		})
+	}
 	return items
 }
 
