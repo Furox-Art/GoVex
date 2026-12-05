@@ -178,17 +178,29 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 	return stats, nil
 }
 
-// findRootGox locates the project's entrypoint `.gox` file:
-//  1. `root` alias in `_mod.gox` or `_mods.gox`
+// findRootGox locates the project's entrypoint `App.gox` file:
+//  1. `root` alias in `_mod.gox` or `_mods.gox` (must be named `App.gox`, or directory containing `App.gox`)
 //  2. `core/App.gox`
 //  3. `src/App.gox`
 //  4. `App.gox`
 func (b *Builder) findRootGox() (string, error) {
 	if mf, err := modfile.Load(b.ProjectDir); err == nil {
 		if rootPath, err := mf.Resolve("root"); err == nil {
-			if _, err := os.Stat(rootPath); err == nil {
-				return rootPath, nil
+			info, statErr := os.Stat(rootPath)
+			if statErr != nil {
+				return "", fmt.Errorf("root alias target not found (%s): %w", rootPath, statErr)
 			}
+			if info.IsDir() {
+				candidate := filepath.Join(rootPath, "App.gox")
+				if _, err := os.Stat(candidate); err != nil {
+					return "", fmt.Errorf("root directory %s must contain App.gox", rootPath)
+				}
+				return candidate, nil
+			}
+			if filepath.Base(rootPath) != "App.gox" {
+				return "", fmt.Errorf("root entrypoint must be named App.gox (got %s)", filepath.Base(rootPath))
+			}
+			return rootPath, nil
 		}
 	}
 
@@ -202,7 +214,7 @@ func (b *Builder) findRootGox() (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("no entrypoint found: create core/App.gox or declare `root -> \"...\"` in _mod.gox")
+	return "", fmt.Errorf("no entrypoint found: create core/App.gox (declaring `export component App()`) or set `root -> \"...\"` in _mod.gox")
 }
 
 // EnsureGoMod creates `.gox/` and writes `.gox/go.mod` (inheriting any optional root `go.mod` & `go.sum`).
@@ -268,16 +280,19 @@ func (b *Builder) ensureAutoMain() error {
 
 	var rootComp *parser.Component
 	for _, c := range astFile.Components {
-		if c.Exported {
+		if c.Name == "App" {
 			rootComp = c
 			break
 		}
 	}
 	if rootComp == nil {
-		return fmt.Errorf("root file %s has no `export component`", rootPath)
+		return fmt.Errorf("root file %s must declare `export component App()`", rootPath)
+	}
+	if !rootComp.Exported {
+		return fmt.Errorf("root component App() in %s must be exported: use `export component App()`", rootPath)
 	}
 	if len(rootComp.Params) > 0 {
-		return fmt.Errorf("root component %s() must take no parameters", rootComp.Name)
+		return fmt.Errorf("root component App() must take no parameters")
 	}
 
 	if err := b.EnsureGoMod(); err != nil {

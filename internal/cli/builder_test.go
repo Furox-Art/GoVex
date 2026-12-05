@@ -8,13 +8,30 @@ import (
 )
 
 func TestBuilderIncrementalAndProdBuild(t *testing.T) {
-	helloDir := filepath.Join("..", "..", "examples", "hello")
-	b, err := NewBuilder(helloDir)
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	if err := os.MkdirAll(coreDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appSrc := `mod app
+
+import "gox/styles"
+
+export component App() {
+    titleStyle := styles.Style{Color: styles.Colors.Blue600}
+    return <h1 style={titleStyle}>Hello</h1>
+}
+`
+	if err := os.WriteFile(filepath.Join(coreDir, "App.gox"), []byte(appSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := NewBuilder(dir)
 	if err != nil {
 		t.Fatalf("NewBuilder: %v", err)
 	}
 
-	// First pass compiles Hello.gox
+	// First pass compiles core/App.gox
 	compiled, skipped, _, err := b.CompileGox()
 	if err != nil {
 		t.Fatalf("CompileGox pass 1: %v", err)
@@ -23,7 +40,7 @@ func TestBuilderIncrementalAndProdBuild(t *testing.T) {
 		t.Fatalf("pass 1: compiled=%d skipped=%d, want 1/0", compiled, skipped)
 	}
 
-	// Second pass skips unchanged Hello.gox via SHA-256 hash cache
+	// Second pass skips unchanged core/App.gox via SHA-256 hash cache
 	compiled, skipped, _, err = b.CompileGox()
 	if err != nil {
 		t.Fatalf("CompileGox pass 2: %v", err)
@@ -195,4 +212,76 @@ export component App() {
 	if _, err := os.Stat(outBin); err != nil {
 		t.Fatalf("missing standalone output binary: %v", err)
 	}
+}
+
+func TestStrictRootAppEntrypoint(t *testing.T) {
+	t.Run("rejects App.gox without App component", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(dir, "core"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+export component HelloApp() { return <h1>Hi</h1> }
+`), 0o644)
+
+		b, err := NewBuilder(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = b.Build(filepath.Join(dir, "dist", "app"), false)
+		if err == nil || !strings.Contains(err.Error(), "export component App()") {
+			t.Fatalf("expected error requiring export component App(), got: %v", err)
+		}
+	})
+
+	t.Run("rejects unexported App component", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(dir, "core"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+component App() { return <h1>Hi</h1> }
+`), 0o644)
+
+		b, err := NewBuilder(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = b.Build(filepath.Join(dir, "dist", "app"), false)
+		if err == nil || !strings.Contains(err.Error(), "must be exported") {
+			t.Fatalf("expected error requiring exported App(), got: %v", err)
+		}
+	})
+
+	t.Run("rejects _mod.gox root not named App.gox", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(dir, "core"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map { root -> "./core/Main.gox" }`), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "core", "Main.gox"), []byte(`mod app
+export component App() { return <h1>Hi</h1> }
+`), 0o644)
+
+		b, err := NewBuilder(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = b.Build(filepath.Join(dir, "dist", "app"), false)
+		if err == nil || !strings.Contains(err.Error(), "App.gox") {
+			t.Fatalf("expected error requiring App.gox filename, got: %v", err)
+		}
+	})
+
+	t.Run("accepts App.gox with helper plus export component App", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(dir, "core"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+component Helper() { return <span>ok</span> }
+export component App() { return <div><Helper /></div> }
+`), 0o644)
+
+		b, err := NewBuilder(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outBin := filepath.Join(dir, "dist", "app")
+		if _, err := b.Build(outBin, false); err != nil {
+			t.Fatalf("expected build to succeed, got: %v", err)
+		}
+	})
 }

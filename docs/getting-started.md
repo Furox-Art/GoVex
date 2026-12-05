@@ -61,14 +61,14 @@ my-app/
 
 ### Root Entrypoint Discovery
 
-When `gox dev` or `gox build` runs without a custom `main.go`, Vex resolves the root component in order:
+When `gox dev` or `gox build` runs without a custom `main.go`, Vex resolves the root component strictly in order:
 
-1. The `root` alias declared in `_mod.gox` / `_mods.gox`.
+1. The `root` alias declared in `_mod.gox` / `_mods.gox` (must point to an `App.gox` file or directory containing `App.gox`).
 2. `core/App.gox`
 3. `src/App.gox`
 4. `App.gox`
 
-The entrypoint file must contain an `export component` taking zero parameters.
+The entrypoint file must be named `App.gox` and must declare `export component App()` taking zero parameters.
 
 ---
 
