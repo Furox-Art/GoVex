@@ -16,14 +16,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/newoxanamerym/GoX/internal/cli"
-	"github.com/newoxanamerym/GoX/internal/diag"
-	"github.com/newoxanamerym/GoX/internal/modfile"
-	"github.com/newoxanamerym/GoX/internal/parser"
-	"github.com/newoxanamerym/GoX/internal/vex"
+	"github.com/newoxanamerym/GoVex/internal/cli"
+	"github.com/newoxanamerym/GoVex/internal/diag"
+	"github.com/newoxanamerym/GoVex/internal/modfile"
+	"github.com/newoxanamerym/GoVex/internal/parser"
+	"github.com/newoxanamerym/GoVex/internal/vex"
 )
 
-// Server is a lightweight, zero-dependency GoX Language Server (LSP over JSON-RPC 2.0 stdio).
+// Server is a lightweight, zero-dependency GoVex Language Server (LSP over JSON-RPC 2.0 stdio).
 type Server struct {
 	in    *bufio.Reader
 	out   io.Writer
@@ -744,10 +744,10 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 	}
 	if isInsideGoImportBlock(lines, line, curLine) {
 		items = append(items, completionItem{
-			Label:      "gox/styles",
+			Label:      "govex/styles",
 			Kind:       9,
 			Detail:     "Flutter-inspired typed Go styling package",
-			InsertText: `"gox/styles"`,
+			InsertText: `"govex/styles"`,
 		})
 	}
 	return items

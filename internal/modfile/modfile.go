@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/newoxanamerym/GoX/internal/diag"
+	"github.com/newoxanamerym/GoVex/internal/diag"
 )
 
 const (
@@ -40,10 +40,11 @@ type ModFile struct {
 }
 
 var reservedGoXKeys = map[string]string{
-	"styles":  "gox/styles",
-	"runtime": "gox/runtime",
-	"server":  "gox/server",
+	"styles":  "govex/styles",
+	"runtime": "govex/runtime",
+	"server":  "govex/server",
 	"gox":     "gox",
+	"govex":   "govex",
 }
 
 var reservedGoStdlib = map[string]bool{

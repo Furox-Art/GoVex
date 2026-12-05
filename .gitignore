@@ -4,6 +4,7 @@ dist/
 tasks.json
 
 # Go build outputs
+/govex
 /gox
 *.exe
 *.test

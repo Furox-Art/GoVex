@@ -21,7 +21,7 @@ var (
 	reStateTyped    = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reStateInferred = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reFromImport    = regexp.MustCompile(`^\s*from\s+"`)
-	reGoxStyleImp   = regexp.MustCompile(`"(gox/(?:pkg/)?(styles|runtime|server))"`)
+	reGoxStyleImp   = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server))"`)
 	reJSTyped       = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
 	reJSUntyped     = regexp.MustCompile(`@js\(`)
 )
@@ -133,12 +133,12 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 
-		// 5. Rewrite shorthand `gox/styles` / `gox/pkg/styles` -> full module path
+		// 5. Rewrite shorthand `govex/styles` / `gox/styles` -> full module path
 		if reGoxStyleImp.MatchString(line) {
 			line = reGoxStyleImp.ReplaceAllStringFunc(line, func(match string) string {
 				sub := reGoxStyleImp.FindStringSubmatch(match)
 				if len(sub) >= 3 {
-					return fmt.Sprintf(`"github.com/newoxanamerym/GoX/pkg/%s"`, sub[2])
+					return fmt.Sprintf(`"github.com/newoxanamerym/GoVex/pkg/%s"`, sub[2])
 				}
 				return match
 			})

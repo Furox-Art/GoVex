@@ -18,12 +18,18 @@ const tempJSFiles = new Set();
 
 function findGoxBinary() {
   const isWin = process.platform === "win32";
-  const binName = isWin ? "gox.exe" : "gox";
-  const candidates = isWin ? [binName] : [binName, "/usr/local/bin/gox"];
+  const govexBin = isWin ? "govex.exe" : "govex";
+  const goxBin = isWin ? "gox.exe" : "gox";
+  const candidates = isWin
+    ? [govexBin, goxBin]
+    : ["/usr/local/bin/govex", govexBin, "/usr/local/bin/gox", goxBin];
   for (const c of candidates) {
-    if (c === binName || fs.existsSync(c)) return c;
+    if (!c.includes("/") || fs.existsSync(c)) {
+      if (c === govexBin || c === goxBin) continue;
+      return c;
+    }
   }
-  return binName;
+  return govexBin;
 }
 
 function sendRPC(msg) {
@@ -594,7 +600,7 @@ function provideFallbackJSHover(doc, pos) {
   const word = doc.getText(range);
   if (word.startsWith("$")) {
     return new vscode.Hover(
-      new vscode.MarkdownString(`**GoX Bridge Variable** \`${word}\`\n\nSerialized as JSON from Go to the browser inside \`@js(...)\`.`)
+      new vscode.MarkdownString(`**GoVex Bridge Variable** \`${word}\`\n\nSerialized as JSON from Go to the browser inside \`@js(...)\`.`)
     );
   }
   const parts = word.split(".");

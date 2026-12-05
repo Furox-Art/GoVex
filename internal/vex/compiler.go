@@ -10,12 +10,12 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/newoxanamerym/GoX/internal/diag"
-	"github.com/newoxanamerym/GoX/internal/modfile"
-	"github.com/newoxanamerym/GoX/internal/parser"
+	"github.com/newoxanamerym/GoVex/internal/diag"
+	"github.com/newoxanamerym/GoVex/internal/modfile"
+	"github.com/newoxanamerym/GoVex/internal/parser"
 )
 
-const RuntimeImportPath = "github.com/newoxanamerym/GoX/pkg/runtime"
+const RuntimeImportPath = "github.com/newoxanamerym/GoVex/pkg/runtime"
 
 // Options configures Vex compilation behavior.
 type Options struct {
@@ -219,15 +219,15 @@ func (c *compiler) emitImports() {
 	c.buf.WriteString(")\n\n")
 }
 
-// resolveBuiltinImport maps ergonomic `gox/*` shorthand imports to the GoX module packages.
+// resolveBuiltinImport maps ergonomic `govex/*` / `gox/*` shorthand imports to the GoVex module packages.
 func resolveBuiltinImport(path string) string {
 	switch path {
-	case "gox/styles", "gox/pkg/styles":
-		return "github.com/newoxanamerym/GoX/pkg/styles"
-	case "gox/runtime", "gox/pkg/runtime":
-		return "github.com/newoxanamerym/GoX/pkg/runtime"
-	case "gox/server", "gox/pkg/server":
-		return "github.com/newoxanamerym/GoX/pkg/server"
+	case "govex/styles", "govex/pkg/styles", "gox/styles", "gox/pkg/styles":
+		return "github.com/newoxanamerym/GoVex/pkg/styles"
+	case "govex/runtime", "govex/pkg/runtime", "gox/runtime", "gox/pkg/runtime":
+		return "github.com/newoxanamerym/GoVex/pkg/runtime"
+	case "govex/server", "govex/pkg/server", "gox/server", "gox/pkg/server":
+		return "github.com/newoxanamerym/GoVex/pkg/server"
 	default:
 		return path
 	}

@@ -15,7 +15,7 @@ TARGETS=(
   "windows/amd64"
 )
 
-echo "Building standalone GoX CLI binaries (with embedded SDK)..."
+echo "Building standalone GoVex CLI binaries (with embedded SDK)..."
 for target in "${TARGETS[@]}"; do
   GOOS="${target%/*}"
   GOARCH="${target#*/}"
@@ -23,14 +23,14 @@ for target in "${TARGETS[@]}"; do
   if [ "${GOOS}" = "windows" ]; then
     EXT=".exe"
   fi
-  OUT_BIN="${OUT_DIR}/gox-${GOOS}-${GOARCH}${EXT}"
+  OUT_BIN="${OUT_DIR}/govex-${GOOS}-${GOARCH}${EXT}"
   echo "  -> ${GOOS}/${GOARCH}"
   CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
-    go build -trimpath -ldflags="-s -w" -o "${OUT_BIN}" "${ROOT_DIR}/cmd/gox"
+    go build -trimpath -ldflags="-s -w" -o "${OUT_BIN}" "${ROOT_DIR}/cmd/govex"
 done
 
-if [ -f "${ROOT_DIR}/pkg/extensions/vscode/gox_ext.vsix" ]; then
-  cp "${ROOT_DIR}/pkg/extensions/vscode/gox_ext.vsix" "${OUT_DIR}/gox_ext.vsix"
+if [ -f "${ROOT_DIR}/pkg/extensions/vscode/govex_ext.vsix" ]; then
+  cp "${ROOT_DIR}/pkg/extensions/vscode/govex_ext.vsix" "${OUT_DIR}/govex_ext.vsix"
 fi
 
 echo ""

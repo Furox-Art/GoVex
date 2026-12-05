@@ -1,7 +1,7 @@
 {
-  "name": "gox-lang",
-  "displayName": "GoX",
-  "description": "Syntax highlighting, LSP diagnostics, completion, and file icons for GoX (.gox) and _mod.gox files",
+  "name": "govex-lang",
+  "displayName": "GoVex",
+  "description": "Syntax highlighting, LSP diagnostics, completion, and file icons for GoVex (.gox) and _mod.gox files",
   "version": "0.0.1",
   "publisher": "newoxanamerym",
   "icon": "icons/gox-extension-256.png",
@@ -20,7 +20,7 @@
     "iconThemes": [
       {
         "id": "gox-icons",
-        "label": "GoX File Icons",
+        "label": "GoVex File Icons",
         "path": "./icons/gox-icon-theme.json"
       }
     ],
@@ -28,6 +28,7 @@
       {
         "id": "gox",
         "aliases": [
+          "GoVex",
           "GoX",
           "gox"
         ],
@@ -43,7 +44,7 @@
       {
         "id": "gox-mod",
         "aliases": [
-          "GoX Module Config",
+          "GoVex Module Config",
           "gox-mod"
         ],
         "filenames": [
@@ -83,6 +84,6 @@
     ]
   },
   "scripts": {
-    "build": "EXT_NAME=gox_ext.vsix; vsce package --out $EXT_NAME"
+    "build": "EXT_NAME=govex_ext.vsix; vsce package --out $EXT_NAME"
   }
 }

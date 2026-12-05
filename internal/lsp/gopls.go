@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/newoxanamerym/GoX/internal/cli"
+	"github.com/newoxanamerym/GoVex/internal/cli"
 )
 
 type completionItem struct {
@@ -79,7 +79,7 @@ func newGoplsManager() *goplsManager {
 func (m *goplsManager) ClientFor(goxFilePath string) (*goplsClient, error) {
 	projDir := findProjectRoot(filepath.Dir(goxFilePath))
 	if projDir == "" {
-		return nil, errors.New("no GoX project root found")
+		return nil, errors.New("no GoVex project root found")
 	}
 
 	m.mu.Lock()

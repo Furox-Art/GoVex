@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/newoxanamerym/GoX/internal/modfile"
+	"github.com/newoxanamerym/GoVex/internal/modfile"
 )
 
 const taskBoardFixture = `mod tasks

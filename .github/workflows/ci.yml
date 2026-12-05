@@ -28,7 +28,7 @@ jobs:
         run: go vet ./...
 
       - name: Build CLI
-        run: go build ./cmd/gox
+        run: go build ./cmd/govex
 
       - name: Run tests with race detector (Linux/macOS)
         if: runner.os != 'Windows'

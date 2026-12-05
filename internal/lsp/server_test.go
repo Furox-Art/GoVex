@@ -157,7 +157,7 @@ export component App() {
 	if doc.Module != "App" {
 		t.Errorf("Module = %q, want App", doc.Module)
 	}
-	if !strings.Contains(doc.Code, `"github.com/newoxanamerym/GoX/pkg/styles"`) {
+	if !strings.Contains(doc.Code, `"github.com/newoxanamerym/GoVex/pkg/styles"`) {
 		t.Errorf("expected rewritten gox/pkg/styles import in shadow:\n%s", doc.Code)
 	}
 	if !strings.Contains(doc.Code, "count := 0") {
