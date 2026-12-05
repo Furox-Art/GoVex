@@ -44,7 +44,7 @@ func TestLSPStdioInitializeAndCompletion(t *testing.T) {
 export component Header() { return <h1 /> }
 `), 0o644)
 
-	appURI := "file://" + filepath.Join(dir, "core", "App.gox")
+	appURI := pathToFileURI(filepath.Join(dir, "core", "App.gox"))
 
 	var inBuf bytes.Buffer
 	writeRPC := func(msg map[string]any) {
@@ -196,7 +196,7 @@ export component App() {
 `
 	appPath := filepath.Join(coreDir, "App.gox")
 	_ = os.WriteFile(appPath, []byte(appSrc), 0o644)
-	appURI := "file://" + appPath
+	appURI := pathToFileURI(appPath)
 
 	pr, pw := io.Pipe()
 	var outBuf bytes.Buffer
@@ -407,7 +407,7 @@ export component App() {
 `
 	appPath := filepath.Join(coreDir, "App.gox")
 	_ = os.WriteFile(appPath, []byte(appSrc), 0o644)
-	appURI := "file://" + appPath
+	appURI := pathToFileURI(appPath)
 
 	pr, pw := io.Pipe()
 	rr, rw := io.Pipe()
@@ -498,7 +498,7 @@ func TestFromCompletionScoping(t *testing.T) {
 
 	// 1. Project WITHOUT _mod.gox: `from "ui" use ` must return empty (no @go/@js/state noise!)
 	noModDir := t.TempDir()
-	noModURI := "file://" + filepath.Join(noModDir, "core", "App.gox")
+	noModURI := pathToFileURI(filepath.Join(noModDir, "core", "App.gox"))
 	srv.docs[noModURI] = "mod App\nfrom \"ui\" use \n"
 	items := srv.complete(noModURI, 1, len(`from "ui" use `))
 	if len(items) != 0 {
@@ -514,7 +514,7 @@ func TestFromCompletionScoping(t *testing.T) {
 export component Header() { return <h1 /> }
 `), 0o644)
 
-	appURI := "file://" + filepath.Join(dir, "core", "App.gox")
+	appURI := pathToFileURI(filepath.Join(dir, "core", "App.gox"))
 
 	// 2a. `from "` -> returns ["ui"]
 	srv.docs[appURI] = "mod App\nfrom \"\n"
@@ -601,5 +601,51 @@ export component App() { return <div /> }
 	raw, _ := json.Marshal(def)
 	if !strings.Contains(string(raw), pathToFileURI(cssPath)) {
 		t.Fatalf("expected definition to point to %s, got: %s", pathToFileURI(cssPath), string(raw))
+	}
+}
+
+func TestURIToPathCrossPlatform(t *testing.T) {
+	cases := []struct {
+		name string
+		uri  string
+		goos string
+		want string
+	}{
+		{
+			name: "unix file URI",
+			uri:  "file:///tmp/App.gox",
+			goos: "linux",
+			want: "/tmp/App.gox",
+		},
+		{
+			name: "windows standard file URI",
+			uri:  "file:///C:/Users/dev/App.gox",
+			goos: "windows",
+			want: `C:\Users\dev\App.gox`,
+		},
+		{
+			name: "windows percent-encoded colon",
+			uri:  "file:///c%3A/Users/dev/App.gox",
+			goos: "windows",
+			want: `c:\Users\dev\App.gox`,
+		},
+		{
+			name: "windows drive as host",
+			uri:  "file://C:/Users/dev/App.gox",
+			goos: "windows",
+			want: `C:\Users\dev\App.gox`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := uriToPathForOS(tc.uri, tc.goos)
+			if tc.goos == "linux" {
+				got = filepath.ToSlash(got)
+			}
+			if got != tc.want {
+				t.Errorf("uriToPathForOS(%q, %q) = %q, want %q", tc.uri, tc.goos, got, tc.want)
+			}
+		})
 	}
 }

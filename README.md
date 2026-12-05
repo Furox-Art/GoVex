@@ -85,14 +85,14 @@ go build -o govex ./cmd/govex
 ### 2. Run the Example App
 
 ```bash
-go run ./cmd/govex dev examples/taskboard --port 3000
+go run ./cmd/govex dev examples/hello --port 6543
 ```
 
 Build a production standalone binary:
 
 ```bash
-go run ./cmd/govex build examples/taskboard -o dist/taskboard
-./dist/taskboard
+go run ./cmd/govex build examples/hello -o dist/hello
+./dist/hello
 ```
 
 For a dedicated walkthrough and precompiled demo project, see **[github.com/newoxanamerym/GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.

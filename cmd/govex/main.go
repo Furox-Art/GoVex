@@ -15,6 +15,9 @@ import (
 	"github.com/newoxanamerym/GoVex/internal/vex"
 )
 
+// Version is set at build time via -ldflags "-X main.Version=...".
+var Version = "dev"
+
 func main() {
 	if len(os.Args) < 2 {
 		printUsage()
@@ -106,6 +109,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "vex compile error: %v\n", err)
 			os.Exit(1)
 		}
+	case "version", "-v", "--version":
+		fmt.Printf("govex %s\n", Version)
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -123,7 +128,8 @@ Usage:
   govex build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
   govex lsp                                        Start the GoVex Language Server (LSP over stdio)
   govex parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
-  govex compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex`)
+  govex compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex
+  govex version                                    Print the GoVex CLI version`)
 }
 
 func runBuild(dir, outBin string) error {

@@ -892,11 +892,24 @@ func findModFileUp(startDir string) *modfile.ModFile {
 }
 
 func uriToPath(uri string) string {
+	return uriToPathForOS(uri, runtime.GOOS)
+}
+
+func uriToPathForOS(uri, goos string) string {
 	if strings.HasPrefix(uri, "file://") {
-		if u, err := url.Parse(uri); err == nil {
+		norm := uri
+		if goos == "windows" {
+			norm = "file://" + strings.ReplaceAll(strings.TrimPrefix(uri, "file://"), "\\", "/")
+		}
+		if u, err := url.Parse(norm); err == nil {
 			p := u.Path
-			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+			if u.Host != "" && len(u.Host) == 2 && u.Host[1] == ':' {
+				p = u.Host + p
+			} else if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
 				p = p[1:]
+			}
+			if goos == "windows" {
+				return strings.ReplaceAll(p, "/", "\\")
 			}
 			return filepath.FromSlash(p)
 		}
