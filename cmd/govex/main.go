@@ -8,11 +8,11 @@ import (
 	"runtime"
 	"strconv"
 
-	"github.com/newoxanamerym/GoX/internal/cli"
-	"github.com/newoxanamerym/GoX/internal/lsp"
-	"github.com/newoxanamerym/GoX/internal/modfile"
-	"github.com/newoxanamerym/GoX/internal/parser"
-	"github.com/newoxanamerym/GoX/internal/vex"
+	"github.com/newoxanamerym/GoVex/internal/cli"
+	"github.com/newoxanamerym/GoVex/internal/lsp"
+	"github.com/newoxanamerym/GoVex/internal/modfile"
+	"github.com/newoxanamerym/GoVex/internal/parser"
+	"github.com/newoxanamerym/GoVex/internal/vex"
 )
 
 func main() {
@@ -41,7 +41,7 @@ func main() {
 			}
 		}
 		if err := cli.RunDev(cli.DevOptions{ProjectDir: dir, Port: port}); err != nil {
-			fmt.Fprintf(os.Stderr, "gox dev error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "govex dev error: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -68,24 +68,24 @@ func main() {
 
 	case "lsp":
 		if err := lsp.NewServer(os.Stdin, os.Stdout).Serve(); err != nil {
-			fmt.Fprintf(os.Stderr, "gox lsp error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "govex lsp error: %v\n", err)
 			os.Exit(1)
 		}
 
 	case "parse":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: gox parse <file.gox> [--json]")
+			fmt.Fprintln(os.Stderr, "usage: govex parse <file.gox> [--json]")
 			os.Exit(1)
 		}
 		filePath := os.Args[2]
 		asJSON := len(os.Args) > 3 && os.Args[3] == "--json"
 		if err := runParse(filePath, asJSON); err != nil {
-			fmt.Fprintf(os.Stderr, "gox parse error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "govex parse error: %v\n", err)
 			os.Exit(1)
 		}
 	case "compile":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: gox compile <file.gox> [--out <dir>] [--stdout]")
+			fmt.Fprintln(os.Stderr, "usage: govex compile <file.gox> [--out <dir>] [--stdout]")
 			os.Exit(1)
 		}
 		filePath := os.Args[2]
@@ -116,14 +116,14 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println(`GoX — Framework Web Fullstack Go-First (Compiler: Vex)
+	fmt.Println(`GoVex — Fullstack Go-First UI Framework (Compiler: Vex, Files: .gox)
 
 Usage:
-  gox dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
-  gox build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
-  gox lsp                                        Start the GoX Language Server (LSP over stdio)
-  gox parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
-  gox compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex`)
+  govex dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
+  govex build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
+  govex lsp                                        Start the GoVex Language Server (LSP over stdio)
+  govex parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
+  govex compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex`)
 }
 
 func runBuild(dir, outBin string) error {

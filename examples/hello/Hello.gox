@@ -2,7 +2,7 @@ mod hello
 
 import (
     "strings"
-    "github.com/newoxanamerym/GoX/pkg/styles"
+    "github.com/newoxanamerym/GoVex/pkg/styles"
 )
 
 @style(

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
+	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
 )
 
 type counterTestComp struct {

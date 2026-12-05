@@ -2,12 +2,12 @@ mod app
 
 import (
     "strings"
-    "github.com/newoxanamerym/GoX/pkg/styles"
+    "github.com/newoxanamerym/GoVex/pkg/styles"
 )
 
 
 
-export component HelloApp() {
+export component App() {
     state count = 0
     state name = "GoX"
     state input = ""

@@ -85,14 +85,14 @@ go build -o gox ./cmd/gox
 ### 2. Run the Example App
 
 ```bash
-go run ./cmd/gox dev examples/taskboard --port 3000
+./gox dev examples/hello --port 3000
 ```
 
 Build a production standalone binary:
 
 ```bash
-go run ./cmd/gox build examples/taskboard -o dist/taskboard
-./dist/taskboard
+./gox build examples/hello -o dist/hello
+./dist/hello
 ```
 
 For a dedicated walkthrough and precompiled demo project, see **[github.com/newoxanamerym/GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.

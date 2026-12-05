@@ -35,7 +35,7 @@ func BoldGreen(s string) string {
 
 func PrintDevBanner(port int, projectDir string) {
 	fmt.Println()
-	fmt.Printf("  %s  %s\n", BoldCyan("⚡ GoX Dev"), Dim("(Compiler: Vex)"))
+	fmt.Printf("  %s  %s\n", BoldCyan("⚡ GoVex Dev"), Dim("(Compiler: Vex)"))
 	fmt.Printf("  %s  Local:   %s\n", Green("➜"), Bold(Cyan(fmt.Sprintf("http://localhost:%d", port))))
 	fmt.Printf("  %s  Project: %s\n", Green("➜"), Dim(projectDir))
 	fmt.Println()
@@ -60,7 +60,7 @@ func RenderErrorOverlayHTML(stage, message string) string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GoX — %s</title>
+  <title>GoVex — %s</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -144,13 +144,13 @@ func RenderErrorOverlayHTML(stage, message string) string {
 <body>
   <div class="overlay">
     <div class="header">
-      <div class="badge">⚡ GoX — %s</div>
+      <div class="badge">⚡ GoVex — %s</div>
       <span class="pill">Vex Dev</span>
     </div>
     <pre>%s</pre>
     <div class="footer">
       <span><span class="dot"></span>Waiting for a fix</span>
-      <span>gox dev</span>
+      <span>govex dev</span>
     </div>
   </div>
   <script>

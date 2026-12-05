@@ -206,7 +206,7 @@ export component App() {
 		t.Fatalf("read .gox/go.mod: %v", err)
 	}
 	goModStr := string(goModBytes)
-	if !strings.Contains(goModStr, "replace github.com/newoxanamerym/GoX => ./_sdk") {
+	if !strings.Contains(goModStr, "replace github.com/newoxanamerym/GoVex => ./_sdk") {
 		t.Fatalf("expected ./_sdk replace in .gox/go.mod, got:\n%s", goModStr)
 	}
 	if _, err := os.Stat(outBin); err != nil {

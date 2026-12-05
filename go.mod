@@ -1,3 +1,3 @@
-module github.com/newoxanamerym/GoX
+module github.com/newoxanamerym/GoVex
 
 go 1.22

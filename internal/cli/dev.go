@@ -21,14 +21,14 @@ import (
 	"time"
 )
 
-// DevOptions configures `gox dev`.
+// DevOptions configures `govex dev`.
 type DevOptions struct {
 	ProjectDir   string
 	Port         int
 	InternalPort int
 }
 
-// RunDev starts the GoX development workflow:
+// RunDev starts the GoVex development workflow:
 //   - Reverse-proxy on :Port holding requests cleanly during binary swaps
 //   - Incremental Vex + Go rebuild on .gox/.go/.css file changes
 //   - Automatic restart of `.gox/dev-server`
@@ -101,7 +101,7 @@ func RunDev(opts DevOptions) error {
 				_, _ = w.Write([]byte(RenderErrorOverlayHTML(stage, errMsg)))
 				return
 			}
-			http.Error(w, "GoX dev server is rebuilding...", http.StatusServiceUnavailable)
+			http.Error(w, "GoVex dev server is rebuilding...", http.StatusServiceUnavailable)
 			return
 		}
 		rp.ServeHTTP(w, r)
@@ -132,7 +132,7 @@ func RunDev(opts DevOptions) error {
 	})
 
 	<-ctx.Done()
-	fmt.Printf("\n  %s\n", Dim("Shutting down GoX dev..."))
+	fmt.Printf("\n  %s\n", Dim("Shutting down GoVex dev..."))
 	runner.stopChild()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()

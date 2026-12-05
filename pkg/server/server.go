@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	goxrt "github.com/newoxanamerym/GoX/pkg/runtime"
+	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
 )
 
 //go:embed client.js
@@ -59,7 +59,7 @@ func (a *App) ListenAndServe(addr string) error {
 	if strings.HasPrefix(addr, ":") {
 		display = "localhost" + addr
 	}
-	log.Printf("GoX server listening on http://%s", display)
+	log.Printf("GoVex server listening on http://%s", display)
 	return http.ListenAndServe(addr, a)
 }
 
