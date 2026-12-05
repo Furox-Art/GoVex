@@ -1,7 +1,7 @@
 {
   "name": "gox-lang",
   "displayName": "GoX",
-  "description": "Syntax highlighting for GoX (.gox) components and _mod.gox files",
+  "description": "Syntax highlighting, LSP diagnostics, completion, and file icons for GoX (.gox) and _mod.gox files",
   "version": "0.0.1",
   "publisher": "newoxanamerym",
   "icon": "icons/gox-extension-256.png",
@@ -10,12 +10,20 @@
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:gox"
+    "onLanguage:gox",
+    "onLanguage:gox-mod"
   ],
   "categories": [
     "Programming Languages"
   ],
   "contributes": {
+    "iconThemes": [
+      {
+        "id": "gox-icons",
+        "label": "GoX File Icons",
+        "path": "./icons/gox-icon-theme.json"
+      }
+    ],
     "languages": [
       {
         "id": "gox",
@@ -31,11 +39,38 @@
           "light": "./icons/gox-fichier-clair.svg",
           "dark": "./icons/gox-fichier-sombre.svg"
         }
+      },
+      {
+        "id": "gox-mod",
+        "aliases": [
+          "GoX Module Config",
+          "gox-mod"
+        ],
+        "filenames": [
+          "_mod.gox",
+          "_mods.gox"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/gox-fichier-mot-complet-clair.svg",
+          "dark": "./icons/gox-fichier-mot-complet-sombre.svg"
+        }
       }
     ],
     "grammars": [
       {
         "language": "gox",
+        "scopeName": "source.gox",
+        "path": "./syntaxes/gox.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.go.gox": "go",
+          "meta.embedded.html.gox": "html",
+          "meta.embedded.js.gox": "javascript",
+          "meta.embedded.css.gox": "css"
+        }
+      },
+      {
+        "language": "gox-mod",
         "scopeName": "source.gox",
         "path": "./syntaxes/gox.tmLanguage.json",
         "embeddedLanguages": {

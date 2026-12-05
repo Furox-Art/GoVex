@@ -783,8 +783,11 @@ function activate(context) {
 
   startServer();
 
+  const isGoxDoc = (doc) =>
+    doc && (doc.languageId === "gox" || doc.languageId === "gox-mod");
+
   const syncOpen = (doc) => {
-    if (doc.languageId !== "gox") return;
+    if (!isGoxDoc(doc)) return;
     sendNotification("textDocument/didOpen", {
       textDocument: { uri: doc.uri.toString(), text: doc.getText() },
     });
@@ -795,20 +798,20 @@ function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument(syncOpen),
     vscode.workspace.onDidChangeTextDocument((ev) => {
-      if (ev.document.languageId !== "gox") return;
+      if (!isGoxDoc(ev.document)) return;
       sendNotification("textDocument/didChange", {
         textDocument: { uri: ev.document.uri.toString() },
         contentChanges: [{ text: ev.document.getText() }],
       });
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (doc.languageId !== "gox") return;
+      if (!isGoxDoc(doc)) return;
       sendNotification("textDocument/didSave", {
         textDocument: { uri: doc.uri.toString() },
       });
     }),
     vscode.languages.registerCompletionItemProvider(
-      "gox",
+      ["gox", "gox-mod"],
       {
         async provideCompletionItems(doc, pos, _token, ctx) {
           const text = doc.getText();
@@ -860,7 +863,7 @@ function activate(context) {
       ":",
       "$"
     ),
-    vscode.languages.registerHoverProvider("gox", {
+    vscode.languages.registerHoverProvider(["gox", "gox-mod"], {
       async provideHover(doc, pos) {
         const text = doc.getText();
         const offset = doc.offsetAt(pos);
@@ -906,7 +909,7 @@ function activate(context) {
         return new vscode.Hover(new vscode.MarkdownString(md));
       },
     }),
-    vscode.languages.registerDefinitionProvider("gox", {
+    vscode.languages.registerDefinitionProvider(["gox", "gox-mod"], {
       async provideDefinition(doc, pos) {
         const res = await sendRequest("textDocument/definition", {
           textDocument: { uri: doc.uri.toString() },

@@ -3,7 +3,6 @@ mod App
 import "gox/styles"
 
 export component App() {
-    
 
     // Programmatic styling
     titleStyle := styles.Style{

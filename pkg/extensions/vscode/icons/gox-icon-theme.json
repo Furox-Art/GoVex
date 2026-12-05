@@ -1,0 +1,32 @@
+{
+  "iconDefinitions": {
+    "_gox_file": {
+      "iconPath": "./gox-fichier-sombre.svg"
+    },
+    "_gox_file_light": {
+      "iconPath": "./gox-fichier-clair.svg"
+    },
+    "_gox_mod": {
+      "iconPath": "./gox-fichier-mot-complet-sombre.svg"
+    },
+    "_gox_mod_light": {
+      "iconPath": "./gox-fichier-mot-complet-clair.svg"
+    }
+  },
+  "fileExtensions": {
+    "gox": "_gox_file"
+  },
+  "fileNames": {
+    "_mod.gox": "_gox_mod",
+    "_mods.gox": "_gox_mod"
+  },
+  "light": {
+    "fileExtensions": {
+      "gox": "_gox_file_light"
+    },
+    "fileNames": {
+      "_mod.gox": "_gox_mod_light",
+      "_mods.gox": "_gox_mod_light"
+    }
+  }
+}
