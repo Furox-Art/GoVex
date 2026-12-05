@@ -692,14 +692,20 @@ func (c *compiler) validateAndResolveImports() error {
 	var errs diag.List
 
 	// Register components in the same module (current file + sibling .gox files in SourceDir)
+	sameModCtor := func(name string, exported bool) string {
+		if exported {
+			return "New" + name
+		}
+		return "new" + upperFirst(name)
+	}
 	for _, comp := range c.file.Components {
-		c.compSymbols[comp.Name] = "New" + comp.Name
+		c.compSymbols[comp.Name] = sameModCtor(comp.Name, comp.Exported)
 	}
 	if c.opts.SourceDir != "" {
 		if mods := scanGoxModules(c.opts.SourceDir); len(mods) > 0 {
 			if sameMod, ok := mods[c.file.Module]; ok {
-				for compName := range sameMod.Components {
-					c.compSymbols[compName] = "New" + compName
+				for compName, info := range sameMod.Components {
+					c.compSymbols[compName] = sameModCtor(compName, info.Exported)
 				}
 			}
 		}
