@@ -1,12 +1,14 @@
 mod App
 
+from "nonexist" use { NonexistComponent }
+
 import(
     "fmt"
     "gox/pkg/styles"
 )
 
 export component App() {
-    msg := errord.Sprintf("Hello World, from %s !", "GoX")
+    msg := fmt.Sprintf("Hello World, from %s !", "GoX")
 
     mainStyle := styles.Style{
         Bg:      styles.Colors.Red600,
@@ -20,6 +22,7 @@ export component App() {
     return (
         <div style={mainStyle} class="main">
             <h1>{msg}</h1>
+            
         </div>
     )
 }
