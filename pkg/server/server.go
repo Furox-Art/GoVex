@@ -78,11 +78,15 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	ctx := goxrt.NewContext()
 	comp := a.Factory(ctx)
 
+	ctx.BeginRender()
 	var body bytes.Buffer
-	if err := comp.Render(&body); err != nil {
+	err := comp.Render(&body)
+	ctx.EndRender()
+	if err != nil {
 		http.Error(w, "render error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	dynCSS := ctx.CollectedCSS()
 
 	css := a.Styles
 	if styled, ok := comp.(goxrt.StyledComponent); ok {
@@ -102,12 +106,13 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>%s</title>
   <style>%s</style>
+  <style id="gox-dynamic-styles">%s</style>
 </head>
 <body>
   <div id="gox-root">%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, a.Title, css, body.String())
+</html>`, a.Title, css, dynCSS, body.String())
 }
 
 // Wire protocol messages
@@ -124,6 +129,7 @@ type serverMessage struct {
 	ID     string         `json:"id,omitempty"`
 	Target string         `json:"target,omitempty"`
 	HTML   string         `json:"html,omitempty"`
+	CSS    *string        `json:"css,omitempty"`
 	Code   string         `json:"code,omitempty"`
 	Vars   map[string]any `json:"vars,omitempty"`
 }
@@ -142,6 +148,7 @@ type wsSession struct {
 	comp      goxrt.Component
 	renderMu  sync.Mutex
 	lastHTML  string
+	lastCSS   string
 	evalSeq   atomic.Uint64
 	pendingMu sync.Mutex
 	pending   map[string]chan jsEvalResult
@@ -247,15 +254,22 @@ func (s *wsSession) pushPatch() {
 	}
 
 	nextHTML := buf.String()
-	if nextHTML == s.lastHTML {
+	nextCSS := s.rtCtx.CollectedCSS()
+	if nextHTML == s.lastHTML && nextCSS == s.lastCSS {
 		return
 	}
 	s.lastHTML = nextHTML
 
-	s.sendJSON(serverMessage{
+	msg := serverMessage{
 		Type: "patch",
 		HTML: nextHTML,
-	})
+	}
+	if nextCSS != s.lastCSS {
+		s.lastCSS = nextCSS
+		msg.CSS = &nextCSS
+	}
+
+	s.sendJSON(msg)
 }
 
 func (s *wsSession) sendJSON(msg serverMessage) {

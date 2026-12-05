@@ -323,3 +323,40 @@ export component App() { return <div /> }
 		}
 	})
 }
+
+func TestCompileResponsiveStyle(t *testing.T) {
+	src := `mod demo
+
+import (
+	"gox/styles"
+)
+
+export component App() {
+	cardStyle := styles.Style{
+		Padding: styles.Px(16),
+		Md:      &styles.Style{Padding: styles.Px(32)},
+	}
+	plainStyle := styles.Style{Color: styles.Colors.Blue600}
+
+	return (
+		<div class="hero" style={cardStyle}>
+			<span style={plainStyle}>Responsive</span>
+		</div>
+	)
+}
+`
+	res, err := CompileSource(src, DefaultOptions())
+	if err != nil {
+		t.Fatalf("CompileSource failed: %v", err)
+	}
+	code := string(res)
+	if _, err := parser.ParseFile(token.NewFileSet(), "app.go", code, parser.AllErrors); err != nil {
+		t.Fatalf("generated Go invalid: %v\n%s", err, code)
+	}
+	if !strings.Contains(code, `goxrt.WriteClassAndStyle(w, ctx, "hero", cardStyle)`) {
+		t.Errorf("expected WriteClassAndStyle with merged class 'hero', got:\n%s", code)
+	}
+	if !strings.Contains(code, `goxrt.WriteClassAndStyle(w, ctx, "", plainStyle)`) {
+		t.Errorf("expected WriteClassAndStyle for dynamic plainStyle without class, got:\n%s", code)
+	}
+}

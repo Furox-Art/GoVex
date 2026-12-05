@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bytes"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +75,66 @@ func TestEvalJSSafeTypeCoercion(t *testing.T) {
 	// Wrong type must safely return zero value without panicking
 	if got := EvalJS[string](ctx, "42", nil); got != "" {
 		t.Errorf("EvalJS[string] from float64 = %q, want empty string", got)
+	}
+}
+
+type mockRuleStyle struct {
+	hasRules bool
+	cls      string
+	css      string
+	inline   string
+}
+
+func (m mockRuleStyle) HasRules() bool               { return m.hasRules }
+func (m mockRuleStyle) CompileClass() (string, string) { return m.cls, m.css }
+func (m mockRuleStyle) String() string               { return m.inline }
+
+func TestWriteClassAndStyleResponsiveAndPlain(t *testing.T) {
+	ctx := NewContext()
+	ctx.BeginRender()
+
+	var respBuf bytes.Buffer
+	rs := mockRuleStyle{
+		hasRules: true,
+		cls:      "gx-1234abcd",
+		css:      ".gx-1234abcd{padding:12px;}\n@media (min-width: 768px){.gx-1234abcd{padding:24px;}}\n",
+		inline:   "padding:12px;",
+	}
+	if err := WriteClassAndStyle(&respBuf, ctx, "card", rs); err != nil {
+		t.Fatalf("WriteClassAndStyle responsive failed: %v", err)
+	}
+	gotResp := respBuf.String()
+	if gotResp != ` class="card gx-1234abcd"` {
+		t.Errorf("got %q, want ` class=\"card gx-1234abcd\"`", gotResp)
+	}
+	if !strings.Contains(ctx.CollectedCSS(), "@media (min-width: 768px)") {
+		t.Errorf("expected CollectedCSS() to contain media rule, got %q", ctx.CollectedCSS())
+	}
+
+	var plainBuf bytes.Buffer
+	plain := mockRuleStyle{
+		hasRules: false,
+		inline:   "color:#111827;",
+	}
+	if err := WriteClassAndStyle(&plainBuf, ctx, "badge", plain); err != nil {
+		t.Fatalf("WriteClassAndStyle plain failed: %v", err)
+	}
+	if got := plainBuf.String(); got != ` class="badge" style="color:#111827;"` {
+		t.Errorf("plain got %q", got)
+	}
+
+	var nilPtr *mockRuleStyle
+	var nilBuf bytes.Buffer
+	if err := WriteClassAndStyle(&nilBuf, ctx, "empty", nilPtr); err != nil {
+		t.Fatalf("WriteClassAndStyle nil ptr failed: %v", err)
+	}
+	if got := nilBuf.String(); got != ` class="empty"` {
+		t.Errorf("nil ptr got %q", got)
+	}
+
+	// Next render pass resets CollectedCSS
+	ctx.BeginRender()
+	if ctx.CollectedCSS() != "" {
+		t.Errorf("expected empty CollectedCSS after BeginRender, got %q", ctx.CollectedCSS())
 	}
 }

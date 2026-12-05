@@ -1,7 +1,9 @@
 package styles
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -15,6 +17,7 @@ type Style struct {
 	FlexWrap       string
 	Gap            string
 	Flex           string
+	GridCols       string
 
 	Width     string
 	Height    string
@@ -40,6 +43,24 @@ type Style struct {
 	FontWeight string
 	TextAlign  string
 	LineHeight string
+
+	ContainerType string
+	ContainerName string
+
+	// Responsive mobile-first breakpoints (@media min-width: 640px, 768px, 1024px, 1280px).
+	Sm *Style
+	Md *Style
+	Lg *Style
+	Xl *Style
+
+	// Interactive pseudo-states and dark mode.
+	Hover  *Style
+	Focus  *Style
+	Active *Style
+	Dark   *Style
+
+	// Container holds native CSS container queries keyed by min-width (e.g. "480px" or "card 480px").
+	Container map[string]*Style
 
 	// Extra allows any raw CSS property not yet covered by a typed field.
 	Extra map[string]string
@@ -70,6 +91,7 @@ func (s Style) CSS() string {
 	writeProp("flex-wrap", s.FlexWrap)
 	writeProp("gap", s.Gap)
 	writeProp("flex", s.Flex)
+	writeProp("grid-template-columns", s.GridCols)
 
 	writeProp("width", s.Width)
 	writeProp("height", s.Height)
@@ -95,11 +117,127 @@ func (s Style) CSS() string {
 	writeProp("font-weight", s.FontWeight)
 	writeProp("text-align", s.TextAlign)
 	writeProp("line-height", s.LineHeight)
+	writeProp("container-type", s.ContainerType)
+	writeProp("container-name", s.ContainerName)
 
-	for k, v := range s.Extra {
-		writeProp(k, v)
+	if len(s.Extra) > 0 {
+		keys := make([]string, 0, len(s.Extra))
+		for k := range s.Extra {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			writeProp(k, s.Extra[k])
+		}
 	}
 	return b.String()
+}
+
+// HasRules reports whether the style defines responsive breakpoints, pseudo-states,
+// dark-mode overrides, or container queries that require a generated CSS class.
+func (s Style) HasRules() bool {
+	return s.Sm != nil || s.Md != nil || s.Lg != nil || s.Xl != nil ||
+		s.Hover != nil || s.Focus != nil || s.Active != nil || s.Dark != nil ||
+		len(s.Container) > 0
+}
+
+// CompileClass compiles responsive, pseudo-state, dark-mode, and container rules into
+// a deterministic CSS class name (gx-xxxxxxxx) and stylesheet block.
+// Returns ("", "") when HasRules() is false or no declarations are produced.
+func (s Style) CompileClass() (string, string) {
+	if !s.HasRules() {
+		return "", ""
+	}
+	const ph = "%CLS%"
+	var rules strings.Builder
+	writeRule := func(selector, decl string) {
+		if decl == "" {
+			return
+		}
+		rules.WriteString(selector)
+		rules.WriteByte('{')
+		rules.WriteString(decl)
+		rules.WriteString("}\n")
+	}
+	writeMedia := func(minWidth string, sub *Style) {
+		if sub == nil {
+			return
+		}
+		decl := sub.CSS()
+		if decl == "" {
+			return
+		}
+		rules.WriteString("@media (min-width: ")
+		rules.WriteString(minWidth)
+		rules.WriteString("){.")
+		rules.WriteString(ph)
+		rules.WriteByte('{')
+		rules.WriteString(decl)
+		rules.WriteString("}}\n")
+	}
+
+	writeRule("."+ph, s.CSS())
+	if s.Hover != nil {
+		writeRule("."+ph+":hover", s.Hover.CSS())
+	}
+	if s.Focus != nil {
+		writeRule("."+ph+":focus", s.Focus.CSS())
+	}
+	if s.Active != nil {
+		writeRule("."+ph+":active", s.Active.CSS())
+	}
+	if s.Dark != nil {
+		writeRule("body.dark ."+ph, s.Dark.CSS())
+	}
+
+	writeMedia("640px", s.Sm)
+	writeMedia("768px", s.Md)
+	writeMedia("1024px", s.Lg)
+	writeMedia("1280px", s.Xl)
+
+	if len(s.Container) > 0 {
+		keys := make([]string, 0, len(s.Container))
+		for k := range s.Container {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sub := s.Container[k]
+			if sub == nil {
+				continue
+			}
+			decl := sub.CSS()
+			if decl == "" {
+				continue
+			}
+			rules.WriteString("@container ")
+			rules.WriteString(formatContainerQuery(k))
+			rules.WriteString("{.")
+			rules.WriteString(ph)
+			rules.WriteByte('{')
+			rules.WriteString(decl)
+			rules.WriteString("}}\n")
+		}
+	}
+
+	raw := rules.String()
+	if raw == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(raw))
+	cls := fmt.Sprintf("gx-%x", sum[:4])
+	return cls, strings.ReplaceAll(raw, ph, cls)
+}
+
+func formatContainerQuery(key string) string {
+	k := strings.TrimSpace(key)
+	if strings.Contains(k, "(") {
+		return k
+	}
+	if name, cond, ok := strings.Cut(k, " "); ok {
+		return strings.TrimSpace(name) + " (min-width: " + strings.TrimSpace(cond) + ")"
+	}
+	return "(min-width: " + k + ")"
 }
 
 // Merge returns a new Style combining s with non-empty fields from override (Flutter copyWith-style).
@@ -118,6 +256,7 @@ func (s Style) Merge(override Style) Style {
 		FlexWrap:       pick(s.FlexWrap, override.FlexWrap),
 		Gap:            pick(s.Gap, override.Gap),
 		Flex:           pick(s.Flex, override.Flex),
+		GridCols:       pick(s.GridCols, override.GridCols),
 		Width:          pick(s.Width, override.Width),
 		Height:         pick(s.Height, override.Height),
 		MinWidth:       pick(s.MinWidth, override.MinWidth),
@@ -139,6 +278,25 @@ func (s Style) Merge(override Style) Style {
 		FontWeight:     pick(s.FontWeight, override.FontWeight),
 		TextAlign:      pick(s.TextAlign, override.TextAlign),
 		LineHeight:     pick(s.LineHeight, override.LineHeight),
+		ContainerType:  pick(s.ContainerType, override.ContainerType),
+		ContainerName:  pick(s.ContainerName, override.ContainerName),
+		Sm:             mergeStylePtr(s.Sm, override.Sm),
+		Md:             mergeStylePtr(s.Md, override.Md),
+		Lg:             mergeStylePtr(s.Lg, override.Lg),
+		Xl:             mergeStylePtr(s.Xl, override.Xl),
+		Hover:          mergeStylePtr(s.Hover, override.Hover),
+		Focus:          mergeStylePtr(s.Focus, override.Focus),
+		Active:         mergeStylePtr(s.Active, override.Active),
+		Dark:           mergeStylePtr(s.Dark, override.Dark),
+	}
+	if len(s.Container) > 0 || len(override.Container) > 0 {
+		out.Container = make(map[string]*Style, len(s.Container)+len(override.Container))
+		for k, v := range s.Container {
+			out.Container[k] = mergeStylePtr(v, nil)
+		}
+		for k, v := range override.Container {
+			out.Container[k] = mergeStylePtr(out.Container[k], v)
+		}
 	}
 	if len(s.Extra) > 0 || len(override.Extra) > 0 {
 		out.Extra = make(map[string]string, len(s.Extra)+len(override.Extra))
@@ -150,6 +308,95 @@ func (s Style) Merge(override Style) Style {
 		}
 	}
 	return out
+}
+
+func mergeStylePtr(a, b *Style) *Style {
+	if a == nil && b == nil {
+		return nil
+	}
+	if a == nil {
+		cp := b.Merge(Style{})
+		return &cp
+	}
+	if b == nil {
+		cp := a.Merge(Style{})
+		return &cp
+	}
+	cp := a.Merge(*b)
+	return &cp
+}
+
+// Responsive layout & typography helpers (100% native CSS, zero JS).
+
+// Fluid builds a native CSS clamp(min, preferred, max) expression for fluid sizing/typography.
+func Fluid(min, preferred, max string) string {
+	return fmt.Sprintf("clamp(%s, %s, %s)", min, preferred, max)
+}
+
+// AutoGrid creates an intrinsic responsive grid using repeat(auto-fit, minmax(minColWidth, 1fr)).
+func AutoGrid(minColWidth, gap string) Style {
+	return Style{
+		Display:  "grid",
+		GridCols: fmt.Sprintf("repeat(auto-fit, minmax(%s, 1fr))", minColWidth),
+		Gap:      gap,
+	}
+}
+
+// Row creates a wrapping horizontal flex container.
+func Row(gap string) Style {
+	return Style{
+		Display:       "flex",
+		FlexDirection: "row",
+		FlexWrap:      "wrap",
+		Gap:           gap,
+	}
+}
+
+// Col creates a vertical flex container.
+func Col(gap string) Style {
+	return Style{
+		Display:       "flex",
+		FlexDirection: "column",
+		Gap:           gap,
+	}
+}
+
+// Stack creates a mobile-first flex container that stacks vertically by default
+// and switches to a horizontal row at the given breakpoint ("sm", "md", "lg", "xl"; default "md").
+func Stack(gap string, fromBreakpoint ...string) Style {
+	bp := "md"
+	if len(fromBreakpoint) > 0 && fromBreakpoint[0] != "" {
+		bp = strings.ToLower(fromBreakpoint[0])
+	}
+	row := &Style{FlexDirection: "row"}
+	st := Style{
+		Display:       "flex",
+		FlexDirection: "column",
+		Gap:           gap,
+	}
+	switch bp {
+	case "sm":
+		st.Sm = row
+	case "lg":
+		st.Lg = row
+	case "xl":
+		st.Xl = row
+	default:
+		st.Md = row
+	}
+	return st
+}
+
+// ContainerBox enables CSS inline-size container queries on an element.
+func ContainerBox(name ...string) Style {
+	var cname string
+	if len(name) > 0 {
+		cname = strings.TrimSpace(name[0])
+	}
+	return Style{
+		ContainerType: "inline-size",
+		ContainerName: cname,
+	}
 }
 
 // Unit helpers (Flutter EdgeInsets-inspired)

@@ -168,7 +168,7 @@ func NewHelloApp(ctx *goxrt.Context) *HelloAppComponent {
 		if _, err := io.WriteString(w, "<span"); err != nil {
 			return err
 		}
-		if err := goxrt.WriteAttr(w, "style", badgeStyle); err != nil {
+		if err := goxrt.WriteClassAndStyle(w, ctx, "", badgeStyle); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(w, ">"); err != nil {

@@ -30,6 +30,17 @@
       }
 
       if (msg.type === "patch") {
+        if (typeof msg.css === "string") {
+          let styleEl = document.getElementById("gox-dynamic-styles");
+          if (!styleEl) {
+            styleEl = document.createElement("style");
+            styleEl.id = "gox-dynamic-styles";
+            document.head.appendChild(styleEl);
+          }
+          if (styleEl.textContent !== msg.css) {
+            styleEl.textContent = msg.css;
+          }
+        }
         const target = msg.target
           ? root.querySelector(`[data-gox-id="${CSS.escape(msg.target)}"]`) || root
           : root;

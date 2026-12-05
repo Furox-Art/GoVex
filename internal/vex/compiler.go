@@ -543,9 +543,40 @@ func (c *compiler) emitElement(w *bytes.Buffer, el *parser.ElementNode) error {
 
 	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", "<"+el.Tag)
 
+	var hasDynStyle bool
+	var styleExpr string
+	classExpr := `""`
 	for _, attr := range el.Attrs {
-		if err := c.emitAttr(w, attr); err != nil {
-			return err
+		if attr.Name == "style" && attr.Kind == parser.AttrExpr {
+			hasDynStyle = true
+			styleExpr = translateExpr(attr.Value)
+		}
+	}
+	if hasDynStyle {
+		for _, attr := range el.Attrs {
+			if attr.Name == "style" && attr.Kind == parser.AttrExpr {
+				continue
+			}
+			if attr.Name == "class" {
+				switch attr.Kind {
+				case parser.AttrString:
+					classExpr = fmt.Sprintf("%q", attr.Value)
+					continue
+				case parser.AttrExpr:
+					classExpr = translateExpr(attr.Value)
+					continue
+				}
+			}
+			if err := c.emitAttr(w, attr); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteClassAndStyle(w, ctx, %s, %s); err != nil { return err }\n", classExpr, styleExpr)
+	} else {
+		for _, attr := range el.Attrs {
+			if err := c.emitAttr(w, attr); err != nil {
+				return err
+			}
 		}
 	}
 

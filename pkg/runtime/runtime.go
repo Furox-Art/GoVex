@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -16,6 +18,13 @@ type Component interface {
 // StyledComponent is optionally implemented by components declaring @style(...) or .css imports.
 type StyledComponent interface {
 	Styles() string
+}
+
+// RuleStyle is implemented by styles that compile responsive, pseudo-state, dark-mode,
+// or container-query CSS rules into a generated CSS class.
+type RuleStyle interface {
+	HasRules() bool
+	CompileClass() (className string, cssText string)
 }
 
 // JSBridge executes @js(...) expressions on a connected browser client.
@@ -37,20 +46,24 @@ type Context struct {
 	Handlers map[string]func(args []any)
 	Binders  map[string]func(val string)
 
-	mu       sync.Mutex
-	children map[string]*childEntry
+	mu         sync.Mutex
+	children   map[string]*childEntry
+	styleRules map[string]string
+	styleOrder []string
 }
 
 // NewContext creates a new component runtime context.
 func NewContext() *Context {
 	return &Context{
-		Handlers: make(map[string]func(args []any)),
-		Binders:  make(map[string]func(val string)),
-		children: make(map[string]*childEntry),
+		Handlers:   make(map[string]func(args []any)),
+		Binders:    make(map[string]func(val string)),
+		children:   make(map[string]*childEntry),
+		styleRules: make(map[string]string),
 	}
 }
 
-// BeginRender marks the start of a render pass so unused child instances can be pruned afterward.
+// BeginRender marks the start of a render pass so unused child instances can be pruned afterward
+// and per-render dynamic style rules start fresh.
 func (c *Context) BeginRender() {
 	if c == nil {
 		return
@@ -60,6 +73,8 @@ func (c *Context) BeginRender() {
 	for _, entry := range c.children {
 		entry.seen = false
 	}
+	c.styleRules = make(map[string]string)
+	c.styleOrder = nil
 }
 
 // EndRender prunes child component instances that were not rendered in the latest pass (prevents memory leaks).
@@ -261,6 +276,93 @@ func WriteAttr(w io.Writer, name string, val any) error {
 	}
 	_, err := io.WriteString(w, `"`)
 	return err
+}
+
+// RegisterStyle records a generated CSS rule block for a class name during the active render pass.
+func (c *Context) RegisterStyle(className, css string) {
+	if c == nil || className == "" || css == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.styleRules == nil {
+		c.styleRules = make(map[string]string)
+	}
+	if _, exists := c.styleRules[className]; !exists {
+		c.styleRules[className] = css
+		c.styleOrder = append(c.styleOrder, className)
+	}
+}
+
+// CollectedCSS returns all deduplicated CSS rules registered during the render pass.
+func (c *Context) CollectedCSS() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.styleOrder) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, cls := range c.styleOrder {
+		b.WriteString(c.styleRules[cls])
+	}
+	return b.String()
+}
+
+// WriteClassAndStyle writes merged HTML class/style attributes for an element.
+// When styleVal implements RuleStyle with HasRules(), it registers the compiled CSS class on ctx
+// and merges it with any explicit classVal into a single `class="..."` attribute without inline `style`.
+func WriteClassAndStyle(w io.Writer, ctx *Context, classVal, styleVal any) error {
+	classStr := strings.TrimSpace(valueToString(classVal))
+
+	if styleVal != nil && !isNilPtr(styleVal) {
+		if rs, ok := styleVal.(RuleStyle); ok && rs.HasRules() {
+			if cls, css := rs.CompileClass(); cls != "" {
+				if ctx != nil && css != "" {
+					ctx.RegisterStyle(cls, css)
+				}
+				merged := cls
+				if classStr != "" {
+					merged = classStr + " " + cls
+				}
+				return WriteAttr(w, "class", merged)
+			}
+		}
+	}
+
+	if classStr != "" {
+		if err := WriteAttr(w, "class", classStr); err != nil {
+			return err
+		}
+	}
+	styleStr := valueToString(styleVal)
+	if styleStr != "" {
+		if err := WriteAttr(w, "style", styleStr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isNilPtr(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Ptr && rv.IsNil()
+}
+
+func valueToString(val any) string {
+	if val == nil || isNilPtr(val) {
+		return ""
+	}
+	switch v := val.(type) {
+	case string:
+		return v
+	case fmt.Stringer:
+		return v.String()
+	default:
+		return fmt.Sprint(v)
+	}
 }
 
 // Ternary provides Go-safe ternary evaluation for JSX expressions like `cond ? a : b`.

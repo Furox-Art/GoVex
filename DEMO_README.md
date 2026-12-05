@@ -103,3 +103,29 @@ my-app/
 - **`@go(...)`** — Embed any native Go control flow (`for`, `if`, `switch`) directly inside HTML, compiled by Go itself.
 - **`@js(...)` / `@js[T](...)`** — Escape hatch to browser APIs with explicit `$var` Go → JS injection (no silent data leaks).
 - **`@style(...)`** — Inline CSS right inside a `.gox` file (or use `import "./styles/app.css"`, or `import "gox/styles"` for Flutter-inspired typed Go `styles.Style{...}`).
+
+### Responsive by Design (`gox/styles`) — Zero JS Overhead
+
+GoX compiles typed Go `styles.Style` breakpoints, interactive states, and container queries straight into deduplicated native CSS rules (`<style id="gox-dynamic-styles">`):
+
+```go
+grid := styles.AutoGrid("260px", styles.Px(16)).Merge(styles.Style{
+    Padding: styles.Px(12),
+    Md:      &styles.Style{Padding: styles.Px(24)}, // @media (min-width: 768px)
+    Lg:      &styles.Style{Padding: styles.Px(32)}, // @media (min-width: 1024px)
+    Hover:   &styles.Style{Shadow: "0 10px 25px rgba(0,0,0,0.08)"},
+    Dark:    &styles.Style{Bg: styles.Colors.Gray900, Color: styles.Colors.White},
+    Container: map[string]*styles.Style{
+        "480px": {FlexDirection: "row"}, // @container (min-width: 480px)
+    },
+})
+
+heroTitle := styles.Style{
+    FontSize: styles.Fluid("1.5rem", "3vw", "2.75rem"), // clamp(...)
+}
+sidebarLayout := styles.Stack(styles.Px(16)) // column on mobile, row from md
+```
+
+- **Breakpoints**: `Sm` (`640px`), `Md` (`768px`), `Lg` (`1024px`), `Xl` (`1280px`)
+- **States & Theme**: `Hover`, `Focus`, `Active`, `Dark` (`body.dark`)
+- **Intrinsic Helpers**: `AutoGrid`, `Stack`, `Row`, `Col`, `Fluid`, `ContainerBox` + `Container` map for CSS `@container` queries
