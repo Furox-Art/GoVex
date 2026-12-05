@@ -372,21 +372,43 @@ async function forwardVirtualHover(doc, pos, ext, langId, maskedText) {
 }
 
 // TypeScript's JS language server (`tsserver`) requires a real `file://` URI on disk
-function writeTempJSFile(doc, jsText) {
+async function openSyncedTempJS(doc, jsText) {
   const tmpDir = path.join(os.tmpdir(), "gox-lsp-js");
   fs.mkdirSync(tmpDir, { recursive: true });
   const hash = crypto.createHash("sha1").update(doc.uri.path).digest("hex").slice(0, 12);
   const tmpPath = path.join(tmpDir, `${hash}.js`);
+  const jsUri = vscode.Uri.file(tmpPath);
+
+  const existing = vscode.workspace.textDocuments.find(
+    (d) => d.uri.fsPath === tmpPath
+  );
   fs.writeFileSync(tmpPath, jsText, "utf8");
   tempJSFiles.add(tmpPath);
-  return vscode.Uri.file(tmpPath);
+
+  if (existing && existing.getText() !== jsText) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        disp.dispose();
+        resolve();
+      }, 150);
+      const disp = vscode.workspace.onDidChangeTextDocument((ev) => {
+        if (ev.document.uri.fsPath === tmpPath) {
+          clearTimeout(timer);
+          disp.dispose();
+          resolve();
+        }
+      });
+    });
+  } else {
+    await vscode.workspace.openTextDocument(jsUri);
+  }
+  return jsUri;
 }
 
 async function forwardJSCompletion(doc, pos, jsRanges, triggerChar) {
   try {
     const jsText = buildMaskedJS(doc.getText(), jsRanges);
-    const jsUri = writeTempJSFile(doc, jsText);
-    await vscode.workspace.openTextDocument(jsUri);
+    const jsUri = await openSyncedTempJS(doc, jsText);
     const res = await vscode.commands.executeCommand(
       "vscode.executeCompletionItemProvider",
       jsUri,
@@ -403,8 +425,7 @@ async function forwardJSCompletion(doc, pos, jsRanges, triggerChar) {
 async function forwardJSHover(doc, pos, jsRanges) {
   try {
     const jsText = buildMaskedJS(doc.getText(), jsRanges);
-    const jsUri = writeTempJSFile(doc, jsText);
-    await vscode.workspace.openTextDocument(jsUri);
+    const jsUri = await openSyncedTempJS(doc, jsText);
     const res = await vscode.commands.executeCommand(
       "vscode.executeHoverProvider",
       jsUri,
@@ -415,6 +436,289 @@ async function forwardJSHover(doc, pos, jsRanges) {
   } catch {
     return null;
   }
+}
+
+// --- Built-in Fallbacks for Instant Web/DOM JS & HTML/GoX Completions + Hovers ---
+
+const JS_MEMBERS = {
+  console: [
+    ["log", "console.log(...data)", "Prints a message to the browser console"],
+    ["error", "console.error(...data)", "Prints an error message to the browser console"],
+    ["warn", "console.warn(...data)", "Prints a warning message to the browser console"],
+    ["info", "console.info(...data)", "Prints an informational message to the browser console"],
+    ["table", "console.table(data)", "Displays tabular data as a table"],
+    ["clear", "console.clear()", "Clears the console"],
+  ],
+  window: [
+    ["alert", "window.alert(message)", "Displays an alert dialog with a message"],
+    ["prompt", "window.prompt(message, defaultVal)", "Prompts the user for text input"],
+    ["confirm", "window.confirm(message)", "Displays a modal OK/Cancel confirmation dialog"],
+    ["scrollTo", "window.scrollTo(x, y)", "Scrolls to a particular set of coordinates in the document"],
+    ["location", "window.location: Location", "Current URL Location object"],
+    ["localStorage", "window.localStorage: Storage", "Persistent key/value browser storage"],
+    ["sessionStorage", "window.sessionStorage: Storage", "Per-tab session key/value storage"],
+    ["navigator", "window.navigator: Navigator", "Browser Navigator API (clipboard, userAgent, etc.)"],
+    ["document", "window.document: Document", "DOM Document reference"],
+    ["setTimeout", "window.setTimeout(fn, delayMs)", "Schedules a callback after a delay"],
+    ["setInterval", "window.setInterval(fn, intervalMs)", "Repeats a callback every intervalMs"],
+    ["fetch", "window.fetch(input, init)", "Starts an async network request returning a Promise<Response>"],
+  ],
+  document: [
+    ["body", "document.body: HTMLElement", "The <body> element of the current document"],
+    ["head", "document.head: HTMLHeadElement", "The <head> element of the current document"],
+    ["title", "document.title: string", "Gets or sets the current document title"],
+    ["querySelector", "document.querySelector(selector)", "Returns the first Element matching a CSS selector"],
+    ["querySelectorAll", "document.querySelectorAll(selector)", "Returns all Elements matching a CSS selector"],
+    ["getElementById", "document.getElementById(id)", "Returns an Element by its id attribute"],
+    ["createElement", "document.createElement(tagName)", "Creates an HTML element specified by tagName"],
+    ["documentElement", "document.documentElement: HTMLElement", "Root <html> element"],
+  ],
+  "document.body": [
+    ["classList", "Element.classList: DOMTokenList", "Manipulate CSS classes (toggle, add, remove)"],
+    ["style", "HTMLElement.style: CSSStyleDeclaration", "Inline style properties of <body>"],
+    ["innerHTML", "Element.innerHTML: string", "HTML markup inside <body>"],
+  ],
+  classList: [
+    ["add", "classList.add(...tokens)", "Adds CSS classes to the element"],
+    ["remove", "classList.remove(...tokens)", "Removes CSS classes from the element"],
+    ["toggle", "classList.toggle(token, force?)", "Toggles a CSS class on/off"],
+    ["contains", "classList.contains(token)", "Returns true if class is present"],
+    ["replace", "classList.replace(oldToken, newToken)", "Replaces an existing class with a new one"],
+  ],
+  navigator: [
+    ["clipboard", "navigator.clipboard: Clipboard", "System clipboard API (writeText, readText)"],
+    ["userAgent", "navigator.userAgent: string", "Browser user-agent string"],
+    ["language", "navigator.language: string", "Preferred user language"],
+    ["share", "navigator.share(data)", "Invokes the native Web Share dialog"],
+  ],
+  clipboard: [
+    ["writeText", "navigator.clipboard.writeText(text)", "Copies text to the system clipboard (returns Promise<void>)"],
+    ["readText", "navigator.clipboard.readText()", "Reads text from the system clipboard (returns Promise<string>)"],
+  ],
+  localStorage: [
+    ["getItem", "localStorage.getItem(key)", "Reads a value by key (or null)"],
+    ["setItem", "localStorage.setItem(key, value)", "Stores a key/value pair"],
+    ["removeItem", "localStorage.removeItem(key)", "Removes a key from storage"],
+    ["clear", "localStorage.clear()", "Clears all stored keys"],
+  ],
+  JSON: [
+    ["stringify", "JSON.stringify(value)", "Serializes a JS value to a JSON string"],
+    ["parse", "JSON.parse(text)", "Parses a JSON string into a JS value"],
+  ],
+  Math: [
+    ["floor", "Math.floor(x)", "Rounds down to nearest integer"],
+    ["ceil", "Math.ceil(x)", "Rounds up to nearest integer"],
+    ["round", "Math.round(x)", "Rounds to nearest integer"],
+    ["max", "Math.max(...values)", "Returns the largest of the given numbers"],
+    ["min", "Math.min(...values)", "Returns the smallest of the given numbers"],
+    ["random", "Math.random()", "Pseudo-random float in [0, 1)"],
+  ],
+};
+JS_MEMBERS.sessionStorage = JS_MEMBERS.localStorage;
+
+const JS_GLOBALS = [
+  ["window", "Window", "Global browser Window object", vscode.CompletionItemKind.Variable],
+  ["document", "Document", "Global DOM Document object", vscode.CompletionItemKind.Variable],
+  ["navigator", "Navigator", "Browser Navigator API", vscode.CompletionItemKind.Variable],
+  ["console", "Console", "Browser debugging console", vscode.CompletionItemKind.Variable],
+  ["localStorage", "Storage", "Persistent browser Storage", vscode.CompletionItemKind.Variable],
+  ["sessionStorage", "Storage", "Session browser Storage", vscode.CompletionItemKind.Variable],
+  ["fetch", "fetch(input, init)", "Browser Fetch API", vscode.CompletionItemKind.Function],
+  ["JSON", "JSON", "JSON parse/stringify utilities", vscode.CompletionItemKind.Module],
+  ["Math", "Math", "Built-in Math utilities", vscode.CompletionItemKind.Module],
+];
+
+function extractGoVarsForJS(text) {
+  const vars = new Set();
+  const stateRe = /^\s*state\s+([a-zA-Z_][a-zA-Z0-9_]*)/gm;
+  const declRe = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:=/gm;
+  let m;
+  while ((m = stateRe.exec(text)) !== null) vars.add(m[1]);
+  while ((m = declRe.exec(text)) !== null) vars.add(m[1]);
+  return Array.from(vars);
+}
+
+function provideFallbackJSCompletions(doc, pos) {
+  const before = doc.lineAt(pos.line).text.slice(0, pos.character);
+  // 1. Injected Go `$var`
+  if (/\$$/.test(before) || /\$[a-zA-Z0-9_]*$/.test(before)) {
+    return extractGoVarsForJS(doc.getText()).map((v) => {
+      const ci = new vscode.CompletionItem("$" + v, vscode.CompletionItemKind.Variable);
+      ci.detail = "Go variable injected across Go ↔ JS boundary";
+      ci.insertText = before.endsWith("$") ? v : "$" + v;
+      return ci;
+    });
+  }
+
+  // 2. Member access chain (`console.`, `window.`, `document.body.`, `navigator.clipboard.`, `.classList.`)
+  const chainMatch = before.match(/([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\.([a-zA-Z0-9_]*)$/);
+  if (chainMatch) {
+    const chain = chainMatch[1];
+    const parts = chain.split(".");
+    const last = parts[parts.length - 1];
+    const entries = JS_MEMBERS[chain] || JS_MEMBERS[last];
+    if (entries) {
+      return entries.map(([name, detail, desc]) => {
+        const isFn = detail.includes("(");
+        const ci = new vscode.CompletionItem(
+          name,
+          isFn ? vscode.CompletionItemKind.Method : vscode.CompletionItemKind.Property
+        );
+        ci.detail = detail;
+        ci.documentation = new vscode.MarkdownString(desc);
+        return ci;
+      });
+    }
+  }
+
+  // 3. Top-level globals + `$var`
+  const items = JS_GLOBALS.map(([name, detail, desc, kind]) => {
+    const ci = new vscode.CompletionItem(name, kind);
+    ci.detail = detail;
+    ci.documentation = new vscode.MarkdownString(desc);
+    return ci;
+  });
+  for (const v of extractGoVarsForJS(doc.getText())) {
+    const ci = new vscode.CompletionItem("$" + v, vscode.CompletionItemKind.Variable);
+    ci.detail = "Inject Go variable " + v;
+    items.push(ci);
+  }
+  return items;
+}
+
+function provideFallbackJSHover(doc, pos) {
+  const range = doc.getWordRangeAtPosition(pos, /[a-zA-Z_][a-zA-Z0-9_$.]*/);
+  if (!range) return null;
+  const word = doc.getText(range);
+  if (word.startsWith("$")) {
+    return new vscode.Hover(
+      new vscode.MarkdownString(`**GoX Bridge Variable** \`${word}\`\n\nSerialized as JSON from Go to the browser inside \`@js(...)\`.`)
+    );
+  }
+  const parts = word.split(".");
+  const last = parts[parts.length - 1];
+  for (const entries of Object.values(JS_MEMBERS)) {
+    for (const [name, detail, desc] of entries) {
+      if (name === last || detail.startsWith(word)) {
+        return new vscode.Hover(new vscode.MarkdownString(`\`\`\`ts\n${detail}\n\`\`\`\n${desc}`));
+      }
+    }
+  }
+  for (const [name, detail, desc] of JS_GLOBALS) {
+    if (name === last) {
+      return new vscode.Hover(new vscode.MarkdownString(`\`\`\`ts\n${detail}\n\`\`\`\n${desc}`));
+    }
+  }
+  return null;
+}
+
+const HTML_SELF_CLOSING = new Set(["input", "img", "br", "hr", "meta", "link"]);
+const HTML_TAGS = [
+  ["div", "Generic block container"],
+  ["span", "Inline text container"],
+  ["main", "Main page content"],
+  ["section", "Thematic section"],
+  ["header", "Introductory / top bar container"],
+  ["footer", "Footer container"],
+  ["nav", "Navigation links container"],
+  ["h1", "Top-level heading"],
+  ["h2", "Section heading"],
+  ["h3", "Subsection heading"],
+  ["p", "Paragraph"],
+  ["a", "Hyperlink"],
+  ["button", "Clickable button"],
+  ["form", "Interactive form"],
+  ["input", "Form input control"],
+  ["textarea", "Multi-line text input"],
+  ["label", "Form label"],
+  ["ul", "Unordered list"],
+  ["ol", "Ordered list"],
+  ["li", "List item"],
+  ["img", "Image element"],
+  ["table", "Data table"],
+];
+
+const HTML_ATTRS = [
+  ["class", `class="$0"`, "CSS class list"],
+  ["id", `id="$0"`, "Unique element identifier"],
+  ["style", `style={$0}`, "GoX typed style (`styles.Style`) or inline CSS string"],
+  ["bind", `bind={$0}`, "GoX buffered two-way state binding (`state x = ...`)"],
+  ["onClick", `onClick={$0}`, "Go handler or client-only `@js(...)` click action"],
+  ["onSubmit", `onSubmit={$0}`, "Go form submit handler"],
+  ["onChange", `onChange={$0}`, "Change event handler"],
+  ["onInput", `onInput={$0}`, "Input event handler"],
+  ["placeholder", `placeholder="$0"`, "Input placeholder text"],
+  ["type", `type="$0"`, "Input or button type (`text`, `submit`, `button`, `checkbox`)"],
+  ["href", `href="$0"`, "Link destination URL"],
+  ["disabled", `disabled`, "Disables interactive element"],
+  ["key", `key={$0}`, "Explicit child component reconciliation key"],
+];
+
+function provideFallbackHTMLCompletions(doc, pos) {
+  const line = doc.lineAt(pos.line).text.slice(0, pos.character);
+
+  // Inside `<tag ...` attribute position
+  const lastLt = line.lastIndexOf("<");
+  const lastGt = line.lastIndexOf(">");
+  if (lastLt > lastGt) {
+    const tagSlice = line.slice(lastLt + 1);
+    if (/\s/.test(tagSlice)) {
+      return HTML_ATTRS.map(([name, snippet, desc]) => {
+        const ci = new vscode.CompletionItem(name, vscode.CompletionItemKind.Property);
+        ci.detail = desc;
+        ci.insertText = new vscode.SnippetString(snippet);
+        return ci;
+      });
+    }
+    // Typing tag name right after `<`
+    return HTML_TAGS.map(([tag, desc]) => {
+      const ci = new vscode.CompletionItem(tag, vscode.CompletionItemKind.Keyword);
+      ci.detail = desc;
+      const snip = HTML_SELF_CLOSING.has(tag) ? `${tag} $0 />` : `${tag}>$0</${tag}>`;
+      ci.insertText = new vscode.SnippetString(snip);
+      return ci;
+    });
+  }
+
+  // Inside HTML body (e.g. blank line or `@`): offer common HTML tags + GoX directives
+  return HTML_TAGS.map(([tag, desc]) => {
+    const ci = new vscode.CompletionItem(tag, vscode.CompletionItemKind.Snippet);
+    ci.detail = `<${tag}> — ${desc}`;
+    const snip = HTML_SELF_CLOSING.has(tag) ? `<${tag} $0 />` : `<${tag}>$0</${tag}>`;
+    ci.insertText = new vscode.SnippetString(snip);
+    return ci;
+  });
+}
+
+function provideFallbackHTMLHover(doc, pos) {
+  const range = doc.getWordRangeAtPosition(pos, /[a-zA-Z0-9_-]+/);
+  if (!range) return null;
+  const word = doc.getText(range);
+  for (const [attr, _snip, desc] of HTML_ATTRS) {
+    if (attr === word) {
+      return new vscode.Hover(new vscode.MarkdownString(`**Attribute** \`${attr}\`\n\n${desc}`));
+    }
+  }
+  for (const [tag, desc] of HTML_TAGS) {
+    if (tag === word) {
+      return new vscode.Hover(new vscode.MarkdownString(`**HTML Element** \`<${tag}>\`\n\n${desc}`));
+    }
+  }
+  return null;
+}
+
+function mergeDedupItems(primary, fallback) {
+  const seen = new Set();
+  const out = [];
+  for (const list of [primary, fallback]) {
+    for (const it of list) {
+      const key = typeof it.label === "string" ? it.label : it.label && it.label.label;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(it);
+    }
+  }
+  return out;
 }
 
 const lspKindMap = {
@@ -521,14 +825,14 @@ function activate(context) {
               ...(await forwardVirtualCompletion(doc, pos, "css", "css", masked, triggerChar))
             );
           } else if (zone === "js") {
-            results.push(
-              ...(await forwardJSCompletion(doc, pos, jsRanges, triggerChar))
-            );
+            const tsItems = await forwardJSCompletion(doc, pos, jsRanges, triggerChar);
+            const fbItems = provideFallbackJSCompletions(doc, pos);
+            results.push(...mergeDedupItems(tsItems, fbItems));
           } else if (zone === "html") {
             const masked = buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges);
-            results.push(
-              ...(await forwardVirtualCompletion(doc, pos, "html", "html", masked, triggerChar))
-            );
+            const htmlItems = await forwardVirtualCompletion(doc, pos, "html", "html", masked, triggerChar);
+            const fbItems = provideFallbackHTMLCompletions(doc, pos);
+            results.push(...mergeDedupItems(htmlItems, fbItems));
           }
 
           // Query `gox lsp` (proxies `gopls` for Go zone + GoX directives/from-imports)
@@ -553,7 +857,8 @@ function activate(context) {
       ".",
       "<",
       " ",
-      ":"
+      ":",
+      "$"
     ),
     vscode.languages.registerHoverProvider("gox", {
       async provideHover(doc, pos) {
@@ -568,16 +873,18 @@ function activate(context) {
           return forwardVirtualHover(doc, pos, "css", "css", maskKeepRanges(text, cssRanges));
         }
         if (zone === "html") {
-          return forwardVirtualHover(
-            doc,
-            pos,
-            "html",
-            "html",
-            buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges)
+          return (
+            (await forwardVirtualHover(
+              doc,
+              pos,
+              "html",
+              "html",
+              buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges)
+            )) || provideFallbackHTMLHover(doc, pos)
           );
         }
         if (zone === "js") {
-          return forwardJSHover(doc, pos, jsRanges);
+          return (await forwardJSHover(doc, pos, jsRanges)) || provideFallbackJSHover(doc, pos);
         }
 
         const res = await sendRequest("textDocument/hover", {

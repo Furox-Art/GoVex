@@ -38,6 +38,9 @@ func buildShadowGo(goxText string) shadowDoc {
 	inStyleBlock := false
 	styleParenDepth := 0
 
+	inJSBlock := false
+	jsParenDepth := 0
+
 	inHTMLReturn := false
 	htmlParenDepth := 0
 	inGoBlock := false
@@ -60,6 +63,16 @@ func buildShadowGo(goxText string) shadowDoc {
 			out[i] = "// @style"
 			if styleParenDepth > 0 {
 				inStyleBlock = true
+			}
+			continue
+		}
+
+		// 1b. Track multi-line @js(...) blocks on Go lines -> replace body lines with comments
+		if inJSBlock {
+			jsParenDepth += countParenDelta(line)
+			out[i] = "// @js"
+			if jsParenDepth <= 0 {
+				inJSBlock = false
 			}
 			continue
 		}
@@ -186,7 +199,11 @@ func buildShadowGo(goxText string) shadowDoc {
 		}
 
 		// 11. Replace `@js[T](...)` and `@js(...)` on Go lines so `gopls` parses valid Go
-		if strings.Contains(line, "@js") {
+		if idx := strings.Index(line, "@js"); idx != -1 {
+			if delta := countParenDelta(line[idx:]); delta > 0 {
+				inJSBlock = true
+				jsParenDepth = delta
+			}
 			out[i] = sanitizeJSOnGoLine(line)
 			continue
 		}
@@ -279,10 +296,11 @@ func findMatchingParenIdx(s string, openIdx int) int {
 	return len(s) - 1
 }
 
-// extractGoExprStatements pulls simple Go identifiers/expressions inside `{...}` on an HTML line
-// (skipping `@js(...)`, arrow functions `=>`, and ternary `? :`) so `gopls` knows local variables are used.
+// extractGoExprStatements pulls Go expressions inside `{...}` on an HTML line
+// (skipping `@js(...)`, arrow functions `=>`, and ternary `? :`), padding with spaces
+// so each expression begins at its exact original column index for `gopls` hover & go-to-def.
 func extractGoExprStatements(line string) string {
-	var stmts []string
+	var b strings.Builder
 	for i := 0; i < len(line); i++ {
 		if line[i] != '{' {
 			continue
@@ -301,15 +319,26 @@ func extractGoExprStatements(line string) string {
 		if depth != 0 {
 			break
 		}
-		expr := strings.TrimSpace(line[start : j-1])
+		rawExpr := line[start : j-1]
 		i = j - 1
+
+		trimmedLeft := strings.TrimLeft(rawExpr, " \t")
+		expr := strings.TrimRight(trimmedLeft, " \t")
 		if expr == "" || strings.Contains(expr, "@js") || strings.Contains(expr, "=>") || strings.Contains(expr, "?") {
 			continue
 		}
-		stmts = append(stmts, "_ = ("+expr+")")
+
+		exprStart := start + (len(rawExpr) - len(trimmedLeft))
+		prefix := "_ = "
+		if b.Len() > 0 {
+			prefix = "; _ = "
+		}
+		targetStart := exprStart - len(prefix)
+		if targetStart > b.Len() {
+			b.WriteString(strings.Repeat(" ", targetStart-b.Len()))
+		}
+		b.WriteString(prefix)
+		b.WriteString(expr)
 	}
-	if len(stmts) == 0 {
-		return ""
-	}
-	return strings.Join(stmts, "; ")
+	return b.String()
 }

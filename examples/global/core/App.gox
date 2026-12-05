@@ -1,6 +1,6 @@
 mod App
 
-from "nonexist" use { NonexistComponent }
+from "ui" use ""
 
 import(
     "fmt"
@@ -8,6 +8,8 @@ import(
 )
 
 export component App() {
+    state jsText string = "Initial value"
+
     msg := fmt.Sprintf("Hello World, from %s !", "GoX")
  
     mainStyle := styles.Style{
@@ -19,9 +21,12 @@ export component App() {
         Color:   styles.Colors.White,
     }
 
+    jsText = "Hello JS, from GoX"
+
     @js(
-        console.log("Hello World, from GoX !")
-    )
+      console.log($jsText)
+    ) 
+
 
     return (
         <div style={mainStyle} class="main">

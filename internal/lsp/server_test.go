@@ -313,3 +313,181 @@ export component App() {
 	_ = pw.Close()
 	<-outDone
 }
+
+func TestFromNonexistWithoutModFileProducesE001(t *testing.T) {
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	_ = os.MkdirAll(coreDir, 0o755)
+
+	src := `mod App
+from "nonexist" use { NonexistComponent }
+export component App() {
+    return <div></div>
+}
+`
+	diags := ValidateDocument(filepath.Join(coreDir, "App.gox"), src)
+	if !diags.ContainsCode("E001") {
+		t.Fatalf("expected E001 when _mod.gox is missing for from-import, got: %+v", diags)
+	}
+}
+
+func TestShadowExactColumnAndMultilineJS(t *testing.T) {
+	src := `mod App
+import ("fmt")
+export component App() {
+    state jsText string = "init"
+    mainStyle := "red"
+    @js(
+        console.log($jsText)
+    )
+    return (
+        <div style={mainStyle} class="main">
+            <h1>{jsText}</h1>
+        </div>
+    )
+}`
+	doc := buildShadowGo(src)
+	origLines := strings.Split(src, "\n")
+	shadowLines := strings.Split(doc.Code, "\n")
+	if len(origLines) != len(shadowLines) {
+		t.Fatalf("line count mismatch: orig=%d shadow=%d", len(origLines), len(shadowLines))
+	}
+
+	// Verify multi-line @js(...) body lines are commented out
+	if !strings.HasPrefix(shadowLines[6], "//") {
+		t.Errorf("expected line 6 inside multi-line @js(...) to be commented out, got %q", shadowLines[6])
+	}
+
+	// Verify exact column alignment for `{mainStyle}` on line 9 and `{jsText}` on line 10
+	origStyleCol := strings.Index(origLines[9], "mainStyle")
+	shadowStyleCol := strings.Index(shadowLines[9], "mainStyle")
+	if origStyleCol != shadowStyleCol {
+		t.Errorf("mainStyle col mismatch: orig=%d shadow=%d (%q)", origStyleCol, shadowStyleCol, shadowLines[9])
+	}
+
+	origJsCol := strings.Index(origLines[10], "jsText")
+	shadowJsCol := strings.Index(shadowLines[10], "jsText")
+	if origJsCol != shadowJsCol {
+		t.Errorf("jsText col mismatch: orig=%d shadow=%d (%q)", origJsCol, shadowJsCol, shadowLines[10])
+	}
+}
+
+func TestGoplsHoverAndDefinitionInHTMLInterpolation(t *testing.T) {
+	if findGopls() == "" {
+		t.Skip("gopls binary not installed")
+	}
+
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	_ = os.MkdirAll(coreDir, 0o755)
+
+	appSrc := `mod App
+
+import (
+    "fmt"
+    "gox/styles"
+)
+
+export component App() {
+    state jsText string = "init"
+    msg := fmt.Sprintf("hi %s", jsText)
+    mainStyle := styles.Style{
+        Bg: styles.Colors.Red600,
+    }
+    @js(
+        console.log($jsText)
+    )
+    return (
+        <div style={mainStyle} class="main">
+            <h1>{msg}</h1>
+        </div>
+    )
+}
+`
+	appPath := filepath.Join(coreDir, "App.gox")
+	_ = os.WriteFile(appPath, []byte(appSrc), 0o644)
+	appURI := "file://" + appPath
+
+	pr, pw := io.Pipe()
+	rr, rw := io.Pipe()
+	srv := NewServer(pr, rw)
+	go func() {
+		_ = srv.Serve()
+		_ = rw.Close()
+	}()
+
+	writeRPC := func(msg map[string]any) {
+		b, _ := json.Marshal(msg)
+		_, _ = fmt.Fprintf(pw, "Content-Length: %d\r\n\r\n%s", len(b), b)
+	}
+
+	respCh := make(chan map[string]any, 16)
+	outDone := make(chan struct{})
+	go func() {
+		br := bufio.NewReader(rr)
+		for {
+			frame, err := readLSPFrame(br)
+			if err != nil {
+				close(outDone)
+				return
+			}
+			var m map[string]any
+			if json.Unmarshal(frame, &m) == nil && m["id"] != nil {
+				respCh <- m
+			}
+		}
+	}()
+
+	waitResp := func(wantID float64) map[string]any {
+		t.Helper()
+		for m := range respCh {
+			if id, ok := m["id"].(float64); ok && id == wantID {
+				return m
+			}
+		}
+		t.Fatalf("did not receive response id=%.0f", wantID)
+		return nil
+	}
+
+	writeRPC(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	waitResp(1)
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "textDocument/didOpen",
+		"params":  map[string]any{"textDocument": map[string]any{"uri": appURI, "text": appSrc}},
+	})
+
+	// Line 17: `        <div style={mainStyle} class="main">` -> mainStyle at char 22
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "textDocument/hover",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI},
+			"position":     map[string]any{"line": 17, "character": 22},
+		},
+	})
+	hoverRes, _ := json.Marshal(waitResp(2))
+	if !strings.Contains(string(hoverRes), "styles.Style") {
+		t.Errorf("expected hover on {mainStyle} in HTML to contain styles.Style, got:\n%s", string(hoverRes))
+	}
+
+	// Definition on {mainStyle} at line 17, char 22 -> should jump back to line 10 in App.gox
+	writeRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "textDocument/definition",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": appURI},
+			"position":     map[string]any{"line": 17, "character": 22},
+		},
+	})
+	defRes, _ := json.Marshal(waitResp(3))
+	if !strings.Contains(string(defRes), appURI) || !strings.Contains(string(defRes), `"line":10`) {
+		t.Errorf("expected definition on {mainStyle} to jump to %s line 10, got:\n%s", appURI, string(defRes))
+	}
+
+	writeRPC(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+	_ = pw.Close()
+	<-outDone
+}

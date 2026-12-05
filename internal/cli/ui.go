@@ -145,7 +145,7 @@ func RenderErrorOverlayHTML(stage, message string) string {
   <div class="overlay">
     <div class="header">
       <div class="badge">⚡ GoX — %s</div>
-      <span class="pill">Vex Dev Overlay</span>
+      <span class="pill">Vex Dev</span>
     </div>
     <pre>%s</pre>
     <div class="footer">

@@ -659,6 +659,20 @@ func (c *compiler) diagFile() string {
 //   - E032: import cycle between GoX modules
 func (c *compiler) validateAndResolveImports() error {
 	if c.opts.ModFile == nil {
+		if c.opts.SourceFile != "" && len(c.file.GoxImports) > 0 {
+			var errs diag.List
+			for _, imp := range c.file.GoxImports {
+				errs = append(errs, diag.Diagnostic{
+					File:     c.diagFile(),
+					Line:     imp.Line,
+					Code:     "E001",
+					Severity: diag.Error,
+					Message:  fmt.Sprintf("unknown alias %q: no _mod.gox found in project", imp.From),
+					Hints:    []string{fmt.Sprintf("create _mod.gox at project root with: map { %s -> \"./core/...\" }", imp.From)},
+				})
+			}
+			return errs
+		}
 		return nil
 	}
 

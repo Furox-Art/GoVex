@@ -1,0 +1,16 @@
+mod App
+
+import "gox/styles"
+
+export component App() {
+    titleStyle := styles.Style{
+        Color: styles.Colors.Red600,
+    }
+
+    return (
+        <div>
+            <h1 style={titleStyle}>Hello World, from GoX!</h1>
+            <span>This app is under construction...</span>
+        </div>
+    )
+}
