@@ -8,6 +8,8 @@ export component App() {
     // Programmatic styling
     titleStyle := styles.Style{
         Color: styles.Colors.Red600,
+        FontSize: "24px",
+        TextAlign: "center",
     }
 
     // CSS-based styling
