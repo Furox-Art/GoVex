@@ -68,13 +68,7 @@ func (p *parser) parseFile() (*File, error) {
 			if err != nil {
 				return nil, err
 			}
-			for _, imp := range imps {
-				if strings.HasSuffix(imp.Path, ".css") {
-					file.CSSImports = append(file.CSSImports, imp.Path)
-				} else {
-					file.GoImports = append(file.GoImports, imp)
-				}
-			}
+			file.GoImports = append(file.GoImports, imps...)
 
 		case "export":
 			p.readIdent()
@@ -126,28 +120,61 @@ func (p *parser) parseGoxImport() (GoxImport, error) {
 	p.skipWhitespaceAndComments()
 
 	var items []ImportItem
+	var files []string
 	isNamed := false
+	isCSS := false
 	if p.consume('{') {
 		isNamed = true
-		for {
-			p.skipWhitespaceAndComments()
-			if p.consume('}') {
-				break
-			}
-			item, err := p.parseImportItem()
-			if err != nil {
-				return GoxImport{}, err
-			}
-			items = append(items, item)
-			p.skipWhitespaceAndComments()
-			if !p.consume(',') {
+		p.skipWhitespaceAndComments()
+		if p.peek() == '"' {
+			isCSS = true
+			for {
 				p.skipWhitespaceAndComments()
-				if !p.consume('}') {
-					return GoxImport{}, p.errf("expected ',' or '}' in import list")
+				if p.consume('}') {
+					break
 				}
-				break
+				f, err := p.readQuotedString()
+				if err != nil {
+					return GoxImport{}, err
+				}
+				files = append(files, f)
+				p.skipWhitespaceAndComments()
+				if !p.consume(',') {
+					p.skipWhitespaceAndComments()
+					if !p.consume('}') {
+						return GoxImport{}, p.errf("expected ',' or '}' in CSS import list")
+					}
+					break
+				}
+			}
+		} else {
+			for {
+				p.skipWhitespaceAndComments()
+				if p.consume('}') {
+					break
+				}
+				item, err := p.parseImportItem()
+				if err != nil {
+					return GoxImport{}, err
+				}
+				items = append(items, item)
+				p.skipWhitespaceAndComments()
+				if !p.consume(',') {
+					p.skipWhitespaceAndComments()
+					if !p.consume('}') {
+						return GoxImport{}, p.errf("expected ',' or '}' in import list")
+					}
+					break
+				}
 			}
 		}
+	} else if p.peek() == '"' {
+		isCSS = true
+		f, err := p.readQuotedString()
+		if err != nil {
+			return GoxImport{}, err
+		}
+		files = append(files, f)
 	} else {
 		item, err := p.parseImportItem()
 		if err != nil {
@@ -159,7 +186,9 @@ func (p *parser) parseGoxImport() (GoxImport, error) {
 	return GoxImport{
 		From:    fromPath,
 		IsNamed: isNamed,
+		IsCSS:   isCSS,
 		Items:   items,
+		Files:   files,
 		Line:    line,
 	}, nil
 }

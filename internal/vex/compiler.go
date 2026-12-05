@@ -6,6 +6,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -107,10 +108,11 @@ type compiler struct {
 	usesFmt         bool
 	evtCounter      int
 	childCounter    int
-	boundFields     map[string]bool
-	resolvedImports []resolvedGoxImport
-	compSymbols     map[string]string              // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
-	nsModules       map[string]*scannedGoxModule   // Namespace alias -> scanned module info (for `<ui.Header />`)
+	boundFields      map[string]bool
+	resolvedImports  []resolvedGoxImport
+	resolvedCSSFiles []string
+	compSymbols      map[string]string            // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+	nsModules        map[string]*scannedGoxModule // Namespace alias -> scanned module info (for `<ui.Header />`)
 }
 
 type scannedComp struct {
@@ -332,12 +334,8 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 
 func (c *compiler) collectCSS(comp *parser.Component) string {
 	var parts []string
-	// 1. Imported global .css files
-	for _, cssPath := range c.file.CSSImports {
-		full := cssPath
-		if c.opts.SourceDir != "" && !filepath.IsAbs(full) {
-			full = filepath.Join(c.opts.SourceDir, full)
-		}
+	// 1. Imported global .css files via `from "<alias>" use "<file>.css"`
+	for _, full := range c.resolvedCSSFiles {
 		if data, err := os.ReadFile(full); err == nil {
 			if s := strings.TrimSpace(string(data)); s != "" {
 				parts = append(parts, s)
@@ -685,13 +683,40 @@ func (c *compiler) diagFile() string {
 // validateAndResolveImports enforces Vex validation rules:
 //   - E001: unknown alias in `from "..." use ...` (with available aliases + Levenshtein hint)
 //   - E002: _mod.gox alias used inside standard Go `import (...)`
+//   - E003: CSS or relative import inside standard Go `import (...)` / `import "..."`
+//   - E004: invalid or missing `.css` file in `from "..." use "<file>.css"`
 //   - E030: `mod <name>` mismatch with directory alias in _mod.gox
 //   - E031: component not exported by target GoX module
 //   - E032: import cycle between GoX modules
 func (c *compiler) validateAndResolveImports() error {
+	var errs diag.List
+
+	// Strictly reserve `import (...)` / `import "..."` for Go packages (reject CSS & relative imports)
+	for _, goImp := range c.file.GoImports {
+		lower := strings.ToLower(goImp.Path)
+		if strings.HasSuffix(lower, ".css") {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     goImp.Line,
+				Code:     "E003",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("CSS file %q cannot be imported via Go import", goImp.Path),
+				Hints:    []string{fmt.Sprintf("declare an alias in _mod.gox and use: from \"css\" use %q", filepath.Base(goImp.Path))},
+			})
+		} else if strings.HasPrefix(goImp.Path, "./") || strings.HasPrefix(goImp.Path, "../") {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     goImp.Line,
+				Code:     "E003",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("relative import %q is not allowed in Go import", goImp.Path),
+				Hints:    []string{"use a module path from go.mod for Go packages, or from \"<alias>\" use ... with _mod.gox for GoX/CSS files"},
+			})
+		}
+	}
+
 	if c.opts.ModFile == nil {
 		if c.opts.SourceFile != "" && len(c.file.GoxImports) > 0 {
-			var errs diag.List
 			for _, imp := range c.file.GoxImports {
 				errs = append(errs, diag.Diagnostic{
 					File:     c.diagFile(),
@@ -702,12 +727,12 @@ func (c *compiler) validateAndResolveImports() error {
 					Hints:    []string{fmt.Sprintf("create _mod.gox at project root with: map { %s -> \"./core/...\" }", imp.From)},
 				})
 			}
+		}
+		if errs.HasErrors() {
 			return errs
 		}
 		return nil
 	}
-
-	var errs diag.List
 
 	// Rule 1 (E002): Reject _mod.gox aliases used inside Go `import (...)`
 	for _, goImp := range c.file.GoImports {
@@ -770,6 +795,75 @@ func (c *compiler) validateAndResolveImports() error {
 				Message:  fmt.Sprintf("unknown alias %q in %s", imp.From, c.opts.ModFile.FileName),
 				Hints:    hints,
 			})
+			continue
+		}
+
+		if imp.IsCSS {
+			for _, fileName := range imp.Files {
+				if !strings.HasSuffix(strings.ToLower(fileName), ".css") {
+					errs = append(errs, diag.Diagnostic{
+						File:     c.diagFile(),
+						Line:     imp.Line,
+						Code:     "E004",
+						Severity: diag.Error,
+						Message:  fmt.Sprintf("expected a .css file in from-use string import, got %q", fileName),
+					})
+					continue
+				}
+				if strings.Contains(fileName, "..") {
+					errs = append(errs, diag.Diagnostic{
+						File:     c.diagFile(),
+						Line:     imp.Line,
+						Code:     "E004",
+						Severity: diag.Error,
+						Message:  fmt.Sprintf("invalid CSS path %q: path traversal is not allowed", fileName),
+					})
+					continue
+				}
+				var fullPath string
+				if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
+					if filepath.Base(targetPath) == fileName {
+						fullPath = targetPath
+					} else {
+						fullPath = filepath.Join(filepath.Dir(targetPath), "__missing__")
+					}
+				} else {
+					fullPath = filepath.Join(targetPath, filepath.FromSlash(fileName))
+				}
+				fi, statErr := os.Stat(fullPath)
+				if statErr != nil || fi.IsDir() {
+					var avail []string
+					if info, err := os.Stat(targetPath); err == nil {
+						if !info.IsDir() && strings.HasSuffix(strings.ToLower(targetPath), ".css") {
+							avail = append(avail, filepath.Base(targetPath))
+						} else if entries, err := os.ReadDir(targetPath); err == nil {
+							for _, e := range entries {
+								if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".css") {
+									avail = append(avail, e.Name())
+								}
+							}
+							sort.Strings(avail)
+						}
+					}
+					var hints []string
+					if len(avail) > 0 {
+						hints = append(hints, "available stylesheets: "+strings.Join(avail, ", "))
+						if suggestion := diag.DidYouMean(fileName, avail); suggestion != "" {
+							hints = append(hints, fmt.Sprintf("did you mean %q?", suggestion))
+						}
+					}
+					errs = append(errs, diag.Diagnostic{
+						File:     c.diagFile(),
+						Line:     imp.Line,
+						Code:     "E004",
+						Severity: diag.Error,
+						Message:  fmt.Sprintf("CSS file %q not found in alias %q (%s)", fileName, imp.From, targetPath),
+						Hints:    hints,
+					})
+					continue
+				}
+				c.resolvedCSSFiles = append(c.resolvedCSSFiles, fullPath)
+			}
 			continue
 		}
 
@@ -925,6 +1019,9 @@ func detectImportCycle(rootFile *parser.File, mf *modfile.ModFile) []string {
 				return
 			}
 			for _, imp := range f.GoxImports {
+				if imp.IsCSS {
+					continue
+				}
 				a := strings.SplitN(imp.From, "/", 2)[0]
 				if !seen[a] {
 					seen[a] = true
@@ -987,6 +1084,9 @@ func detectImportCycle(rootFile *parser.File, mf *modfile.ModFile) []string {
 	}
 
 	for _, imp := range rootFile.GoxImports {
+		if imp.IsCSS {
+			continue
+		}
 		next := strings.SplitN(imp.From, "/", 2)[0]
 		if next == startNode {
 			return []string{startNode, next}

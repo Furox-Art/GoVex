@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -419,10 +420,26 @@ func (s *Server) goxSymbolHover(uri, text string, line, char int) any {
 	for _, it := range items {
 		names = append(names, "`"+it.Label+"`")
 	}
+	cssFiles := cssFilesInDir(resolved)
+	var cssNames []string
+	for _, f := range cssFiles {
+		cssNames = append(cssNames, "`"+f+"`")
+	}
+	var details []string
+	if len(names) > 0 {
+		details = append(details, "Exports: "+strings.Join(names, ", "))
+	}
+	if len(cssNames) > 0 {
+		details = append(details, "Stylesheets: "+strings.Join(cssNames, ", "))
+	}
+	body := fmt.Sprintf("**GoX Module** `%s` → `%s`", alias, resolved)
+	if len(details) > 0 {
+		body += "\n\n" + strings.Join(details, "\n\n")
+	}
 	return map[string]any{
 		"contents": map[string]any{
 			"kind":  "markdown",
-			"value": fmt.Sprintf("**GoX Module** `%s` → `%s`\n\nExports: %s", alias, resolved, strings.Join(names, ", ")),
+			"value": body,
 		},
 	}
 }
@@ -446,9 +463,26 @@ func (s *Server) goxComponentDefinition(uri, text string, line, char int) any {
 	if err != nil {
 		return nil
 	}
+	quoted := quotedStringAt(lines[line], char)
 	for _, imp := range astFile.GoxImports {
 		targetDir, err := mf.Resolve(imp.From)
 		if err != nil {
+			continue
+		}
+		if imp.IsCSS && imp.Line-1 == line {
+			for _, f := range imp.Files {
+				if f == quoted || (len(imp.Files) == 1 && quoted != imp.From) {
+					if fullPath, ok := resolveCSSPathInTarget(targetDir, f); ok {
+						return map[string]any{
+							"uri": pathToFileURI(fullPath),
+							"range": lspRange{
+								Start: lspPosition{Line: 0, Character: 0},
+								End:   lspPosition{Line: 0, Character: 0},
+							},
+						}
+					}
+				}
+			}
 			continue
 		}
 		for _, item := range imp.Items {
@@ -464,6 +498,45 @@ func (s *Server) goxComponentDefinition(uri, text string, line, char int) any {
 		}
 	}
 	return nil
+}
+
+func quotedStringAt(line string, col int) string {
+	for i := 0; i < len(line); i++ {
+		if line[i] != '"' {
+			continue
+		}
+		end := strings.IndexByte(line[i+1:], '"')
+		if end == -1 {
+			break
+		}
+		closeIdx := i + 1 + end
+		if col >= i && col <= closeIdx {
+			return line[i+1 : closeIdx]
+		}
+		i = closeIdx
+	}
+	return ""
+}
+
+func resolveCSSPathInTarget(targetPath, fileName string) (string, bool) {
+	if strings.Contains(fileName, "..") || !strings.HasSuffix(strings.ToLower(fileName), ".css") {
+		return "", false
+	}
+	info, err := os.Stat(targetPath)
+	if err != nil {
+		return "", false
+	}
+	if !info.IsDir() {
+		if filepath.Base(targetPath) == fileName {
+			return targetPath, true
+		}
+		return "", false
+	}
+	full := filepath.Join(targetPath, filepath.FromSlash(fileName))
+	if fi, err := os.Stat(full); err == nil && !fi.IsDir() {
+		return full, true
+	}
+	return "", false
 }
 
 func findComponentDeclInDir(dir, compName string) map[string]any {
@@ -572,8 +645,30 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 				return nil
 			}
 			afterUse := parts[2]
+			if strings.Count(afterUse, `"`)%2 == 1 {
+				var cssItems []completionItem
+				for _, f := range cssFilesInDir(targetDir) {
+					cssItems = append(cssItems, completionItem{
+						Label:  f,
+						Kind:   17,
+						Detail: "CSS stylesheet",
+					})
+				}
+				return cssItems
+			}
 			if strings.Contains(afterUse, "{") {
-				return exportedComponentsInDir(targetDir)
+				if comps := exportedComponentsInDir(targetDir); len(comps) > 0 {
+					return comps
+				}
+				var cssItems []completionItem
+				for _, f := range cssFilesInDir(targetDir) {
+					cssItems = append(cssItems, completionItem{
+						Label:  fmt.Sprintf("%q", f),
+						Kind:   17,
+						Detail: "CSS stylesheet",
+					})
+				}
+				return cssItems
 			}
 			items := modulesInDir(targetDir)
 			if exports := exportedComponentsInDir(targetDir); len(exports) > 0 {
@@ -583,6 +678,13 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 					Detail:           "Import specific exported components",
 					InsertText:       "{ $0 }",
 					InsertTextFormat: 2,
+				})
+			}
+			for _, f := range cssFilesInDir(targetDir) {
+				items = append(items, completionItem{
+					Label:  fmt.Sprintf("%q", f),
+					Kind:   17,
+					Detail: "Import CSS stylesheet",
 				})
 			}
 			return items
@@ -711,6 +813,31 @@ func modulesInDir(dir string) []completionItem {
 func isMemberAccessPrefix(curLine string) bool {
 	trimmed := strings.TrimRight(curLine, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 	return strings.HasSuffix(trimmed, ".")
+}
+
+func cssFilesInDir(dir string) []string {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil
+	}
+	if !info.IsDir() {
+		if strings.HasSuffix(strings.ToLower(dir), ".css") {
+			return []string{filepath.Base(dir)}
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".css") {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+	return files
 }
 
 func exportedComponentsInDir(dir string) []completionItem {

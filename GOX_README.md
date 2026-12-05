@@ -193,7 +193,7 @@ GoX combine la liberté du CSS natif avec le confort typé façon Flutter :
        }
    )
    ```
-3. **CSS globaux** via `import "./global.css"` : inlinés automatiquement par **Vex**.
+3. **CSS globaux** via `from "css" use "global.css"` *(alias `_mod.gox`, `import (...)` étant strictement réservé à Go)* : inlinés automatiquement par **Vex**.
 4. **Attributs HTML `class="..."` natifs** : conservés tels quels (compatible CSS classique ou Tailwind).
 
 ---

@@ -1,11 +1,11 @@
 mod app
 
 from "ui" use { Header, Badge }
+from "css" use "app.css"
 
 import (
     "strings"
     "taskboard/core/services"
-    "./styles/app.css"
 )
 
 export component App() {

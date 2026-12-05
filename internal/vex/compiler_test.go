@@ -360,3 +360,124 @@ export component App() {
 		t.Errorf("expected WriteClassAndStyle for dynamic plainStyle without class, got:\n%s", code)
 	}
 }
+
+func TestStrictGoImportRejectsCSSAndRelative(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "css inside import block",
+			src: `mod app
+import (
+	"fmt"
+	"./styles/app.css"
+)
+export component App() { return <div>{fmt.Sprint(1)}</div> }
+`,
+			want: "cannot be imported via Go import",
+		},
+		{
+			name: "css single import",
+			src: `mod app
+import "./app.css"
+export component App() { return <div /> }
+`,
+			want: "cannot be imported via Go import",
+		},
+		{
+			name: "relative go package import",
+			src: `mod app
+import (
+	"./services"
+)
+export component App() { return <div /> }
+`,
+			want: "relative import",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+" without ModFile", func(t *testing.T) {
+			_, err := CompileSource(tc.src, DefaultOptions())
+			if err == nil || !strings.Contains(err.Error(), "E003") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected E003 containing %q, got: %v", tc.want, err)
+			}
+		})
+		t.Run(tc.name+" with ModFile", func(t *testing.T) {
+			opts := DefaultOptions()
+			mf, parseErr := modfile.Parse(`map { css -> "./core/styles/" }`)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			mf.RootDir = t.TempDir()
+			opts.ModFile = mf
+			_, err := CompileSource(tc.src, opts)
+			if err == nil || !strings.Contains(err.Error(), "E003") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected E003 containing %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestFromUseCSSImports(t *testing.T) {
+	dir := t.TempDir()
+	stylesDir := filepath.Join(dir, "core", "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(stylesDir, "app.css"), []byte("body { margin: 0; }"), 0o644)
+	_ = os.WriteFile(filepath.Join(stylesDir, "theme.css"), []byte(".dark { color: #fff; }"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map {
+	css -> "./core/styles/"
+}`), 0o644)
+
+	mf, err := modfile.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultOptions()
+	opts.ModFile = mf
+	opts.GenModule = "__gox_internal__"
+
+	t.Run("single CSS import", func(t *testing.T) {
+		src := `mod app
+from "css" use "app.css"
+export component App() { return <div /> }
+`
+		res, err := CompileSource(src, opts)
+		if err != nil {
+			t.Fatalf("CompileSource failed: %v", err)
+		}
+		if !strings.Contains(string(res), "body { margin: 0; }") {
+			t.Errorf("expected app.css embedded in Styles(), got:\n%s", string(res))
+		}
+	})
+
+	t.Run("multi CSS import", func(t *testing.T) {
+		src := `mod app
+from "css" use { "app.css", "theme.css" }
+export component App() { return <div /> }
+`
+		res, err := CompileSource(src, opts)
+		if err != nil {
+			t.Fatalf("CompileSource failed: %v", err)
+		}
+		code := string(res)
+		if !strings.Contains(code, "body { margin: 0; }") || !strings.Contains(code, ".dark { color: #fff; }") {
+			t.Errorf("expected both CSS files embedded in Styles(), got:\n%s", code)
+		}
+	})
+
+	t.Run("missing CSS triggers E004 did-you-mean", func(t *testing.T) {
+		src := `mod app
+from "css" use "ap.css"
+export component App() { return <div /> }
+`
+		_, err := CompileSource(src, opts)
+		if err == nil || !strings.Contains(err.Error(), "E004") || !strings.Contains(err.Error(), `did you mean "app.css"?`) {
+			t.Fatalf("expected E004 with did-you-mean 'app.css', got: %v", err)
+		}
+	})
+}

@@ -21,7 +21,6 @@ var (
 	reStateTyped    = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reStateInferred = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reFromImport    = regexp.MustCompile(`^\s*from\s+"`)
-	reCSSImport     = regexp.MustCompile(`^\s*"[^"]+\.css"\s*$`)
 	reGoxStyleImp   = regexp.MustCompile(`"(gox/(?:pkg/)?(styles|runtime|server))"`)
 	reJSTyped       = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
 	reJSUntyped     = regexp.MustCompile(`@js\(`)
@@ -134,13 +133,7 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 
-		// 5. CSS import inside `import (...)` -> comment
-		if reCSSImport.MatchString(line) {
-			out[i] = "// " + line
-			continue
-		}
-
-		// 6. Rewrite shorthand `gox/styles` / `gox/pkg/styles` -> full module path
+		// 5. Rewrite shorthand `gox/styles` / `gox/pkg/styles` -> full module path
 		if reGoxStyleImp.MatchString(line) {
 			line = reGoxStyleImp.ReplaceAllStringFunc(line, func(match string) string {
 				sub := reGoxStyleImp.FindStringSubmatch(match)

@@ -102,7 +102,7 @@ my-app/
 
 - **`@go(...)`** — Embed any native Go control flow (`for`, `if`, `switch`) directly inside HTML, compiled by Go itself.
 - **`@js(...)` / `@js[T](...)`** — Escape hatch to browser APIs with explicit `$var` Go → JS injection (no silent data leaks).
-- **`@style(...)`** — Inline CSS right inside a `.gox` file (or use `import "./styles/app.css"`, or `import "gox/styles"` for Flutter-inspired typed Go `styles.Style{...}`).
+- **`@style(...)`** — Inline CSS right inside a `.gox` file (or import external stylesheets via `from "css" use "app.css"` declared in `_mod.gox`, or `import "gox/styles"` for Flutter-inspired typed Go `styles.Style{...}`). `import (...)` / `import "..."` is strictly reserved for Go packages.
 
 ### Responsive by Design (`gox/styles`) — Zero JS Overhead
 

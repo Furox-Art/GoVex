@@ -5,7 +5,6 @@ type File struct {
 	Module     string
 	GoxImports []GoxImport
 	GoImports  []GoImport
-	CSSImports []string
 	Styles     []StyleBlock
 	Components []*Component
 }
@@ -19,10 +18,14 @@ type StyleBlock struct {
 // GoxImport represents:
 //   from "ui" use { Card, Button, Badge }  (IsNamed: true)
 //   from "ui" use ui                       (IsNamed: false -> imports `mod ui` namespace)
+//   from "css" use "app.css"               (IsCSS: true, Files: ["app.css"])
+//   from "css" use { "a.css", "b.css" }    (IsNamed: true, IsCSS: true, Files: ["a.css", "b.css"])
 type GoxImport struct {
 	From    string
 	IsNamed bool
+	IsCSS   bool
 	Items   []ImportItem
+	Files   []string
 	Line    int
 }
 
