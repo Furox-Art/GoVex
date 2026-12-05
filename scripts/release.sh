@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="${ROOT_DIR}/dist/release"
+
+rm -rf "${OUT_DIR}"
+mkdir -p "${OUT_DIR}"
+
+TARGETS=(
+  "linux/amd64"
+  "linux/arm64"
+  "darwin/amd64"
+  "darwin/arm64"
+  "windows/amd64"
+)
+
+echo "Building standalone GoX CLI binaries (with embedded SDK)..."
+for target in "${TARGETS[@]}"; do
+  GOOS="${target%/*}"
+  GOARCH="${target#*/}"
+  EXT=""
+  if [ "${GOOS}" = "windows" ]; then
+    EXT=".exe"
+  fi
+  OUT_BIN="${OUT_DIR}/gox-${GOOS}-${GOARCH}${EXT}"
+  echo "  -> ${GOOS}/${GOARCH}"
+  CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+    go build -trimpath -ldflags="-s -w" -o "${OUT_BIN}" "${ROOT_DIR}/cmd/gox"
+done
+
+if [ -f "${ROOT_DIR}/pkg/extensions/vscode/gox_ext.vsix" ]; then
+  cp "${ROOT_DIR}/pkg/extensions/vscode/gox_ext.vsix" "${OUT_DIR}/gox_ext.vsix"
+fi
+
+echo ""
+echo "Release artifacts ready in ${OUT_DIR}:"
+ls -lh "${OUT_DIR}"

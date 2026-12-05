@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"github.com/newoxanamerym/GoX/internal/cli"
@@ -132,6 +133,9 @@ func runBuild(dir, outBin string) error {
 	}
 	if outBin == "" {
 		name := filepath.Base(b.ProjectDir)
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
 		outBin = filepath.Join("dist", name)
 	}
 	stats, err := b.Build(outBin, false)

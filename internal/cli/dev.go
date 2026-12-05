@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,7 +45,11 @@ func RunDev(opts DevOptions) error {
 		return err
 	}
 
-	binPath := filepath.Join(builder.ProjectDir, ".gox", "dev-server")
+	devBinName := "dev-server"
+	if runtime.GOOS == "windows" {
+		devBinName += ".exe"
+	}
+	binPath := filepath.Join(builder.ProjectDir, ".gox", devBinName)
 	internalAddr := fmt.Sprintf("127.0.0.1:%d", opts.InternalPort)
 	targetURL, _ := url.Parse("http://" + internalAddr)
 
@@ -215,6 +220,11 @@ func (r *devRunner) stopChild() {
 	r.mu.Unlock()
 
 	if cmd != nil && cmd.Process != nil {
+		if runtime.GOOS == "windows" {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return
+		}
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		done := make(chan struct{})
 		go func() {
@@ -234,12 +244,18 @@ func (r *devRunner) rebuildAndSwap() error {
 
 	// Build to a temp path first, then swap atomically
 	tmpBin := r.binPath + ".next"
+	if runtime.GOOS == "windows" {
+		tmpBin = strings.TrimSuffix(r.binPath, ".exe") + ".next.exe"
+	}
 	stats, err := r.builder.Build(tmpBin, true)
 	if err != nil {
 		return err
 	}
 
 	r.stopChild()
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(r.binPath)
+	}
 	if err := os.Rename(tmpBin, r.binPath); err != nil {
 		return err
 	}

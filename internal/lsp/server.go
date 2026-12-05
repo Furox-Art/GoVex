@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -490,7 +491,7 @@ func findComponentDeclInDir(dir, compName string) map[string]any {
 					ln = 0
 				}
 				return map[string]any{
-					"uri": "file://" + fp,
+					"uri": pathToFileURI(fp),
 					"range": lspRange{
 						Start: lspPosition{Line: ln, Character: 0},
 						End:   lspPosition{Line: ln, Character: len(c.Name)},
@@ -766,7 +767,11 @@ func findModFileUp(startDir string) *modfile.ModFile {
 func uriToPath(uri string) string {
 	if strings.HasPrefix(uri, "file://") {
 		if u, err := url.Parse(uri); err == nil {
-			return u.Path
+			p := u.Path
+			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+				p = p[1:]
+			}
+			return filepath.FromSlash(p)
 		}
 	}
 	return uri

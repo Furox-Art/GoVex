@@ -144,3 +144,55 @@ func TestRenderErrorOverlayHTML(t *testing.T) {
 		t.Fatalf("overlay missing auto-reload polling script")
 	}
 }
+
+func TestEmbeddedSDKStandaloneBuild(t *testing.T) {
+	dir := t.TempDir()
+	coreDir := filepath.Join(dir, "core")
+	_ = os.MkdirAll(coreDir, 0o755)
+
+	src := `mod App
+
+import (
+    "fmt"
+    "gox/styles"
+)
+
+@style(
+    .main { padding: 1rem; }
+)
+
+export component App() {
+    msg := fmt.Sprintf("Hello %s", "Portable GoX")
+    st := styles.Style{Bg: styles.Colors.Blue600, Color: styles.Colors.White}
+    return (
+        <div style={st} class="main"><h1>{msg}</h1></div>
+    )
+}
+`
+	if err := os.WriteFile(filepath.Join(coreDir, "App.gox"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatalf("NewBuilder: %v", err)
+	}
+	b.ForceEmbeddedSDK = true
+
+	outBin := filepath.Join(dir, "dist", "portable-app")
+	if _, err := b.Build(outBin, false); err != nil {
+		t.Fatalf("standalone embedded SDK Build failed: %v", err)
+	}
+
+	goModBytes, err := os.ReadFile(filepath.Join(dir, ".gox", "go.mod"))
+	if err != nil {
+		t.Fatalf("read .gox/go.mod: %v", err)
+	}
+	goModStr := string(goModBytes)
+	if !strings.Contains(goModStr, "replace github.com/newoxanamerym/GoX => ./_sdk") {
+		t.Fatalf("expected ./_sdk replace in .gox/go.mod, got:\n%s", goModStr)
+	}
+	if _, err := os.Stat(outBin); err != nil {
+		t.Fatalf("missing standalone output binary: %v", err)
+	}
+}

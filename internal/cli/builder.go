@@ -15,6 +15,7 @@ import (
 	"github.com/newoxanamerym/GoX/internal/modfile"
 	"github.com/newoxanamerym/GoX/internal/parser"
 	"github.com/newoxanamerym/GoX/internal/vex"
+	goxpkg "github.com/newoxanamerym/GoX/pkg"
 )
 
 // BuildStats reports timings and counts from a Vex + Go build pass.
@@ -28,11 +29,12 @@ type BuildStats struct {
 
 // Builder performs incremental Vex transpilation and Go compilation for a GoX project.
 type Builder struct {
-	ProjectDir    string
-	WorkDir       string // Hidden `.gox/` workspace directory
-	GenDir        string // Where Vex writes generated `*_gox.go` files
-	HasCustomMain bool   // True if the user provides their own root `main.go`
-	hashes        map[string]string
+	ProjectDir       string
+	WorkDir          string // Hidden `.gox/` workspace directory
+	GenDir           string // Where Vex writes generated `*_gox.go` files
+	HasCustomMain    bool   // True if the user provides their own root `main.go`
+	ForceEmbeddedSDK bool   // Forces extracting the embedded runtime SDK into `.gox/_sdk/`
+	hashes           map[string]string
 }
 
 // NewBuilder creates a Builder rooted at projectDir.
@@ -218,7 +220,14 @@ func (b *Builder) EnsureGoMod() error {
 	var goModBuf strings.Builder
 	fmt.Fprintf(&goModBuf, "module __gox_internal__\n\ngo %s\n\n", goVer)
 	fmt.Fprintf(&goModBuf, "require github.com/newoxanamerym/GoX v0.0.0-00010101000000-000000000000\n")
-	fmt.Fprintf(&goModBuf, "replace github.com/newoxanamerym/GoX => %s\n", goxRepoRoot)
+	if !b.ForceEmbeddedSDK && localGoXRepoExists(goxRepoRoot) {
+		fmt.Fprintf(&goModBuf, "replace github.com/newoxanamerym/GoX => %s\n", goxRepoRoot)
+	} else {
+		if err := b.extractEmbeddedSDK(goVer); err != nil {
+			return fmt.Errorf("extract embedded SDK: %w", err)
+		}
+		fmt.Fprintf(&goModBuf, "replace github.com/newoxanamerym/GoX => ./_sdk\n")
+	}
 
 	// If the user has an optional root `go.mod` (for local Go packages or third-party deps),
 	// inherit its module path, requires, replaces, and go.sum automatically.
@@ -299,6 +308,53 @@ func main() {
 
 	mainPath := filepath.Join(b.WorkDir, "main.go")
 	return writeIfChanged(mainPath, []byte(mainContent))
+}
+
+func localGoXRepoExists(root string) bool {
+	if !filepath.IsAbs(root) {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(root, "pkg", "runtime", "runtime.go")); err != nil {
+		return false
+	}
+	return true
+}
+
+// extractEmbeddedSDK materializes the bundled GoX runtime/server/styles SDK into `.gox/_sdk/`
+// so a precompiled `gox` binary works standalone on any machine without the GoX source repo.
+func (b *Builder) extractEmbeddedSDK(goVer string) error {
+	sdkRoot := filepath.Join(b.WorkDir, "_sdk")
+	if err := os.MkdirAll(sdkRoot, 0o755); err != nil {
+		return err
+	}
+	sdkGoMod := fmt.Sprintf("module github.com/newoxanamerym/GoX\n\ngo %s\n", goVer)
+	if err := writeIfChanged(filepath.Join(sdkRoot, "go.mod"), []byte(sdkGoMod)); err != nil {
+		return err
+	}
+
+	return fs.WalkDir(goxpkg.EmbeddedSDK, ".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == "." {
+			return nil
+		}
+		dest := filepath.Join(sdkRoot, "pkg", filepath.FromSlash(path))
+		if d.IsDir() {
+			return os.MkdirAll(dest, 0o755)
+		}
+		data, err := fs.ReadFile(goxpkg.EmbeddedSDK, path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		return writeIfChanged(dest, data)
+	})
 }
 
 func detectGoXRepoRoot() string {

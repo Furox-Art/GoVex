@@ -17,11 +17,13 @@ const virtualChanged = new vscode.EventEmitter();
 const tempJSFiles = new Set();
 
 function findGoxBinary() {
-  const candidates = ["gox", "/usr/local/bin/gox"];
+  const isWin = process.platform === "win32";
+  const binName = isWin ? "gox.exe" : "gox";
+  const candidates = isWin ? [binName] : [binName, "/usr/local/bin/gox"];
   for (const c of candidates) {
-    if (c === "gox" || fs.existsSync(c)) return c;
+    if (c === binName || fs.existsSync(c)) return c;
   }
-  return "gox";
+  return binName;
 }
 
 function sendRPC(msg) {

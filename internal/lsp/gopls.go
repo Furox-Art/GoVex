@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,25 +32,37 @@ type completionItem struct {
 
 // findGopls locates the `gopls` binary in PATH, GOPATH/bin, or ~/go/bin.
 func findGopls() string {
-	if p, err := exec.LookPath("gopls"); err == nil {
+	binName := "gopls"
+	if runtime.GOOS == "windows" {
+		binName = "gopls.exe"
+	}
+	if p, err := exec.LookPath(binName); err == nil {
 		return p
 	}
 	if out, err := exec.Command("go", "env", "GOPATH").Output(); err == nil {
 		gp := strings.TrimSpace(string(out))
 		if gp != "" {
-			cand := filepath.Join(gp, "bin", "gopls")
+			cand := filepath.Join(gp, "bin", binName)
 			if _, statErr := os.Stat(cand); statErr == nil {
 				return cand
 			}
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		cand := filepath.Join(home, "go", "bin", "gopls")
+		cand := filepath.Join(home, "go", "bin", binName)
 		if _, statErr := os.Stat(cand); statErr == nil {
 			return cand
 		}
 	}
 	return ""
+}
+
+func pathToFileURI(p string) string {
+	slashed := filepath.ToSlash(p)
+	if !strings.HasPrefix(slashed, "/") {
+		return "file:///" + slashed
+	}
+	return "file://" + slashed
 }
 
 type goplsManager struct {
@@ -164,7 +177,7 @@ func startGoplsClient(workDir string) (*goplsClient, error) {
 
 	go c.readLoop(bufio.NewReader(stdout))
 
-	rootURI := "file://" + workDir
+	rootURI := pathToFileURI(workDir)
 	_, err = c.call("initialize", map[string]any{
 		"processId": os.Getpid(),
 		"rootUri":   rootURI,
@@ -312,7 +325,7 @@ func (c *goplsClient) SyncShadow(goxPath, goxURI, goxText string) (string, shado
 	pkgDir := sanitizePkgName(doc.Module)
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(goxPath), ".gox"))
 	shadowPath := filepath.Join(c.workDir, "lsp_shadow", pkgDir, base+"_shadow.go")
-	shadowURI := "file://" + shadowPath
+	shadowURI := pathToFileURI(shadowPath)
 
 	c.shadowsMu.Lock()
 	st, exists := c.shadows[goxPath]
