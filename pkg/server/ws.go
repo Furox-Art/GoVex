@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const (
+	wsGUID         = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	wsWriteTimeout = 10 * time.Second
+)
 
 // wsConn is a minimal, zero-dependency RFC 6455 WebSocket connection.
 type wsConn struct {
@@ -70,9 +73,11 @@ func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 // ReadText reads the next text message from the WebSocket client, handling ping/pong/close frames.
 func (ws *wsConn) ReadText() ([]byte, error) {
 	var full []byte
+	var hdr [2]byte
+	var ext2 [2]byte
+	var ext8 [8]byte
 	for {
-		hdr := make([]byte, 2)
-		if _, err := io.ReadFull(ws.br, hdr); err != nil {
+		if _, err := io.ReadFull(ws.br, hdr[:]); err != nil {
 			return nil, err
 		}
 
@@ -83,17 +88,15 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 
 		switch payloadLen {
 		case 126:
-			ext := make([]byte, 2)
-			if _, err := io.ReadFull(ws.br, ext); err != nil {
+			if _, err := io.ReadFull(ws.br, ext2[:]); err != nil {
 				return nil, err
 			}
-			payloadLen = uint64(binary.BigEndian.Uint16(ext))
+			payloadLen = uint64(binary.BigEndian.Uint16(ext2[:]))
 		case 127:
-			ext := make([]byte, 8)
-			if _, err := io.ReadFull(ws.br, ext); err != nil {
+			if _, err := io.ReadFull(ws.br, ext8[:]); err != nil {
 				return nil, err
 			}
-			payloadLen = binary.BigEndian.Uint64(ext)
+			payloadLen = binary.BigEndian.Uint64(ext8[:])
 		}
 
 		var maskKey [4]byte
@@ -155,29 +158,32 @@ func (ws *wsConn) writeFrame(opcode byte, payload []byte) error {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 
-	var hdr []byte
-	hdr = append(hdr, 0x80|opcode)
+	_ = ws.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+
+	var hdrBuf [10]byte
+	hdrBuf[0] = 0x80 | opcode
 	n := len(payload)
+	hdrLen := 2
 	switch {
 	case n < 126:
-		hdr = append(hdr, byte(n))
+		hdrBuf[1] = byte(n)
 	case n < 65536:
-		hdr = append(hdr, 126, byte(n>>8), byte(n))
+		hdrBuf[1] = 126
+		binary.BigEndian.PutUint16(hdrBuf[2:4], uint16(n))
+		hdrLen = 4
 	default:
-		hdr = append(hdr, 127,
-			byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
-			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+		hdrBuf[1] = 127
+		binary.BigEndian.PutUint64(hdrBuf[2:10], uint64(n))
+		hdrLen = 10
 	}
 
-	if _, err := ws.conn.Write(hdr); err != nil {
+	if n == 0 {
+		_, err := ws.conn.Write(hdrBuf[:hdrLen])
 		return err
 	}
-	if n > 0 {
-		if _, err := ws.conn.Write(payload); err != nil {
-			return err
-		}
-	}
-	return nil
+	bufs := net.Buffers{hdrBuf[:hdrLen], payload}
+	_, err := bufs.WriteTo(ws.conn)
+	return err
 }
 
 func (ws *wsConn) Close() error {
