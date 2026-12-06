@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -29,6 +30,7 @@ type App struct {
 	Title   string
 	Styles  string
 	Factory ComponentFactory
+	DevMode bool
 	mux     *http.ServeMux
 }
 
@@ -37,6 +39,7 @@ func New(title string, factory ComponentFactory) *App {
 	app := &App{
 		Title:   title,
 		Factory: factory,
+		DevMode: os.Getenv("GOX_DEV") == "1",
 		mux:     http.NewServeMux(),
 	}
 	app.mux.HandleFunc("/", app.handleIndex)
@@ -98,6 +101,11 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rootAttr := ""
+	if a.DevMode {
+		rootAttr = ` data-gox-dev="1"`
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="fr">
@@ -109,10 +117,10 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <style id="gox-dynamic-styles">%s</style>
 </head>
 <body>
-  <div id="gox-root">%s</div>
+  <div id="gox-root"%s>%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, a.Title, css, dynCSS, body.String())
+</html>`, a.Title, css, dynCSS, rootAttr, body.String())
 }
 
 // Wire protocol messages
@@ -219,8 +227,13 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Initial render to bind server-side handlers on this live session
-	sess.pushPatch()
+	if r.URL.Query().Get("recover") == "1" {
+		// Prime binders/handlers without pushing an initial patch that would overwrite half-filled DOM inputs
+		sess.primeRender()
+	} else {
+		// Initial render to bind server-side handlers on this live session
+		sess.pushPatch()
+	}
 
 	for {
 		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
@@ -235,7 +248,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch msg.Type {
-		case "event":
+		case "event", "recover":
 			select {
 			case sess.events <- msg:
 			default:
@@ -255,7 +268,23 @@ func (s *wsSession) handleEvent(msg clientMessage) {
 	}
 	s.renderMu.Unlock()
 
+	if msg.Type == "recover" {
+		s.pushPatch()
+		return
+	}
 	s.rtCtx.Dispatch(msg.ID, nil)
+}
+
+func (s *wsSession) primeRender() {
+	s.renderMu.Lock()
+	defer s.renderMu.Unlock()
+
+	s.rtCtx.BeginRender()
+	err := s.comp.Render(io.Discard)
+	s.rtCtx.EndRender()
+	if err != nil {
+		log.Printf("gox render error: %v", err)
+	}
 }
 
 func (s *wsSession) pushPatch() {

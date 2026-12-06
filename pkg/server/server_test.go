@@ -54,6 +54,16 @@ func TestSSRAndClientJS(t *testing.T) {
 	if !strings.Contains(body, "<span>GoX:42</span>") || !strings.Contains(body, `/_gox/client.js`) {
 		t.Fatalf("unexpected SSR HTML: %s", body)
 	}
+	if strings.Contains(body, `data-gox-dev="1"`) {
+		t.Fatalf("did not expect data-gox-dev attribute in production mode: %s", body)
+	}
+
+	app.DevMode = true
+	recDev := httptest.NewRecorder()
+	app.ServeHTTP(recDev, req)
+	if !strings.Contains(recDev.Body.String(), `<div id="gox-root" data-gox-dev="1">`) {
+		t.Fatalf("expected data-gox-dev=\"1\" when DevMode is true, got: %s", recDev.Body.String())
+	}
 
 	reqJS := httptest.NewRequest(http.MethodGet, "/_gox/client.js", nil)
 	recJS := httptest.NewRecorder()
@@ -187,6 +197,10 @@ func (c *shrinkingHandlersComp) Render(w io.Writer) error {
 }
 
 func dialTestWS(t *testing.T, tsURL string) (net.Conn, *bufio.Reader) {
+	return dialTestWSPath(t, tsURL, "/_gox/ws")
+}
+
+func dialTestWSPath(t *testing.T, tsURL, wsPath string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(tsURL, "http://"))
 	if err != nil {
@@ -195,7 +209,7 @@ func dialTestWS(t *testing.T, tsURL string) (net.Conn, *bufio.Reader) {
 	keyBytes := make([]byte, 16)
 	_, _ = rand.Read(keyBytes)
 	wsKey := base64.StdEncoding.EncodeToString(keyBytes)
-	fmt.Fprintf(conn, "GET /_gox/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", wsKey)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", wsPath, wsKey)
 
 	br := bufio.NewReader(conn)
 	statusLine, err := br.ReadString('\n')
@@ -318,5 +332,37 @@ func TestWebSocketConcurrentRapidEventsNoRace(t *testing.T) {
 	}
 	if got := sessCtxPtr.Load().HandlerCount(); got != 1 {
 		t.Fatalf("after shrink HandlerCount = %d, want 1", got)
+	}
+}
+
+func TestWebSocketReconnectRecoverPreservesBinds(t *testing.T) {
+	app := New("Recover", func(ctx *goxrt.Context) goxrt.Component {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Init"}
+	})
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+
+	conn, br := dialTestWSPath(t, ts.URL, "/_gox/ws?recover=1")
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	sendTestWSMessage(t, conn, clientMessage{
+		Type:  "recover",
+		Binds: map[string]string{"label": "Draft Form"},
+	})
+
+	msg := readTestWSMessage(t, br)
+	if msg.Type != "patch" || !strings.Contains(msg.HTML, "Draft Form:1") {
+		t.Fatalf("expected first patch after recover to preserve Draft Form:1, got %+v", msg)
+	}
+
+	sendTestWSMessage(t, conn, clientMessage{
+		Type:  "event",
+		ID:    "inc",
+		Binds: map[string]string{"label": "Draft Form"},
+	})
+	next := readTestWSMessage(t, br)
+	if next.Type != "patch" || !strings.Contains(next.HTML, "Draft Form:2") {
+		t.Fatalf("expected Draft Form:2 after event, got %+v", next)
 	}
 }
