@@ -146,6 +146,7 @@ type wsSession struct {
 	cancel    context.CancelFunc
 	rtCtx     *goxrt.Context
 	comp      goxrt.Component
+	events    chan clientMessage
 	renderMu  sync.Mutex
 	lastHTML  string
 	lastCSS   string
@@ -155,8 +156,9 @@ type wsSession struct {
 }
 
 const (
-	wsPingInterval = 25 * time.Second
-	wsReadTimeout  = 60 * time.Second
+	wsPingInterval   = 25 * time.Second
+	wsReadTimeout    = 60 * time.Second
+	wsEventQueueSize = 64
 )
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +174,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		ctx:     ctx,
 		cancel:  cancel,
 		rtCtx:   goxrt.NewContext(),
+		events:  make(chan clientMessage, wsEventQueueSize),
 		pending: make(map[string]chan jsEvalResult),
 	}
 	sess.rtCtx.Bridge = sess
@@ -184,6 +187,18 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		_ = ws.Close()
 		sess.failAllPending(errors.New("websocket disconnected"))
+	}()
+
+	// Dedicated per-session event worker serializes state mutations without blocking the WS read loop for @js[T](...)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-sess.events:
+				sess.handleEvent(ev)
+			}
+		}
 	}()
 
 	// Heartbeat goroutine: pings client periodically so dead tabs are reaped cleanly
@@ -221,8 +236,11 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 
 		switch msg.Type {
 		case "event":
-			// Run event handler in a goroutine so synchronous @js[T](...) calls don't block the WS read loop!
-			go sess.handleEvent(msg)
+			select {
+			case sess.events <- msg:
+			default:
+				// Backpressure: drop excess events when the per-session queue is full
+			}
 
 		case "js_result":
 			sess.resolvePending(msg.ID, msg.Value, msg.Error)
@@ -277,7 +295,10 @@ func (s *wsSession) sendJSON(msg serverMessage) {
 	if err != nil {
 		return
 	}
-	_ = s.ws.WriteText(data)
+	if err := s.ws.WriteText(data); err != nil {
+		s.cancel()
+		_ = s.ws.Close()
+	}
 }
 
 // ExecJS implements goxrt.JSBridge (fire-and-forget @js(...)).
@@ -311,12 +332,15 @@ func (s *wsSession) EvalJS(code string, vars map[string]any) (any, error) {
 		Vars: vars,
 	})
 
+	timer := time.NewTimer(60 * time.Second)
+	defer timer.Stop()
+
 	select {
 	case res := <-ch:
 		return res.val, res.err
 	case <-s.ctx.Done():
 		return nil, s.ctx.Err()
-	case <-time.After(60 * time.Second):
+	case <-timer.C:
 		return nil, errors.New("gox: @js eval timed out")
 	}
 }
