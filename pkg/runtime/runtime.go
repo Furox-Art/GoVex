@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"io"
@@ -41,6 +42,7 @@ type childEntry struct {
 
 // Context holds per-instance reactivity, event dispatch, child reconciliation, and @js bridge hooks.
 type Context struct {
+	ReqCtx   context.Context // HTTP/WebSocket request context (carries auth middleware values and cancellation)
 	Bridge   JSBridge
 	OnDirty  func()
 	Handlers map[string]func(args []any)
