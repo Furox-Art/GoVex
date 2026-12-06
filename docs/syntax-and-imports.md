@@ -40,7 +40,8 @@ export component App() {
 1. **`mod <name>`**: Declares the Go package name for generated `.go` output.
 2. **`from "<alias>" use ...`**: Imports GoX components or `.css` stylesheets using aliases defined in `_mod.gox`.
 3. **`import (...)` / `import "..."`**: Standard Go package imports only.
-4. **`export component Name(params...)` / `component Name(params...)`**: Component definitions containing standard Go logic, `state` declarations, event handlers, and a required `return (...)` view.
+4. **Top-level Go declarations (optional)**: Reusable `type`, `const`, `var`, and `func` declarations placed strictly after `from` and `import` (e.g. shared structs, helper functions, methods, and module-level `styles.Style` values).
+5. **`export component Name(params...)` / `component Name(params...)`**: Component definitions containing standard Go logic, `state` declarations, event handlers, and a required `return (...)` view.
 
 ---
 
@@ -143,6 +144,7 @@ Vex and the LSP emit structured diagnostics across `.gox` and `_mod.gox` files:
 | `E002` | Error | `_mod.gox` alias used inside a Go `import` statement. |
 | `E003` | Error | `.css` file or relative path (`./`, `../`) used inside a Go `import` statement. |
 | `E004` | Error | Invalid or missing `.css` file in `from "<alias>" use "<file>.css"`. |
+| `E005` | Error | Invalid Go syntax in top-level Go declaration (`type`, `const`, `var`, `func`). |
 | `E010` | Error | Reserved GoVex package alias in `_mod.gox` (e.g. `styles`, `runtime`, `server`). |
 | `E011` | Error | Alias conflicts with a Go standard library package name in `_mod.gox`. |
 | `E012` | Error | Alias name in `_mod.gox` is not lowercase. |

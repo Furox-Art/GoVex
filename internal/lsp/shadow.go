@@ -44,6 +44,8 @@ func buildShadowGo(goxText string) shadowDoc {
 	htmlParenDepth := 0
 	inGoBlock := false
 	goBlockParenDepth := 0
+	inComponent := false
+	compBraceDepth := 0
 
 	for i, raw := range lines {
 		line := raw
@@ -146,14 +148,18 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 
-		// 7. `export component Name(...) {` -> `func Name(...) {`
+		// 7. Track component scope (`export component Name(...) {` / `component Name(...) {`) -> `func Name(...) {`
 		if m := reExportComp.FindStringSubmatch(line); m != nil {
+			inComponent = true
+			compBraceDepth = countBraceDelta(line)
 			newLine := m[1] + "func" + m[2] + m[3] + "(" + m[4]
 			deltas[i] = len(newLine) - len(line)
 			out[i] = newLine
 			continue
 		}
 		if m := reLocalComp.FindStringSubmatch(line); m != nil {
+			inComponent = true
+			compBraceDepth = countBraceDelta(line)
 			newLine := m[1] + "func" + m[2] + m[3] + "(" + m[4]
 			deltas[i] = len(newLine) - len(line)
 			out[i] = newLine
@@ -176,19 +182,24 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 
-		// 9. `return (` starting HTML block -> `_ = func() {`
+		// 9. Inside component: `return (` starting HTML block -> `_ = func() {`, and single-line `return <...>` -> `return`
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "return (") || trimmed == "return(" {
-			inHTMLReturn = true
-			htmlParenDepth = countParenDelta(line)
-			out[i] = "_ = func() {"
-			continue
-		}
-
-		// 10. Single-line early return JSX: `return <p ...>...</p>` -> `return`
-		if strings.HasPrefix(trimmed, "return <") {
-			out[i] = "return"
-			continue
+		if inComponent {
+			if strings.HasPrefix(trimmed, "return (") || trimmed == "return(" {
+				inHTMLReturn = true
+				htmlParenDepth = countParenDelta(line)
+				out[i] = "_ = func() {"
+				continue
+			}
+			if strings.HasPrefix(trimmed, "return <") {
+				out[i] = "return"
+				continue
+			}
+			compBraceDepth += countBraceDelta(line)
+			if compBraceDepth <= 0 {
+				inComponent = false
+				compBraceDepth = 0
+			}
 		}
 
 		// 11. Replace `@js[T](...)` and `@js(...)` on Go lines so `gopls` parses valid Go
@@ -209,6 +220,37 @@ func buildShadowGo(goxText string) shadowDoc {
 		Code:      strings.Join(out, "\n"),
 		ColDeltas: deltas,
 	}
+}
+
+func countBraceDelta(s string) int {
+	delta := 0
+	inStr := byte(0)
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inStr != 0 {
+			if ch == '\\' && inStr != '`' {
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			break
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '{' {
+			delta++
+		} else if ch == '}' {
+			delta--
+		}
+	}
+	return delta
 }
 
 func countParenDelta(s string) int {

@@ -513,3 +513,79 @@ export component Main() { return <div><Hero /></div> }
 		t.Errorf("unexpected fallback data-gox-component=\"Hero\" in generated code:\n%s", code)
 	}
 }
+
+func TestTopLevelGoDeclsCompile(t *testing.T) {
+	src := `mod app
+
+import (
+	"fmt"
+	"govex/styles"
+)
+
+const DefaultTitle = "Ready"
+
+type Item struct {
+	ID    int
+	Title string
+}
+
+func (i Item) Status() string {
+	return fmt.Sprintf("%s: %s", DefaultTitle, i.Title)
+}
+
+var cardStyle = styles.Style{
+	Padding: styles.Px(16),
+	Md:      &styles.Style{Padding: styles.Px(24)},
+}
+
+export component App() {
+	it := Item{ID: 1, Title: "GoVex"}
+	return <div style={cardStyle}>{it.Status()}</div>
+}
+`
+	res, err := CompileSource(src, DefaultOptions())
+	if err != nil {
+		t.Fatalf("CompileSource failed: %v", err)
+	}
+	code := string(res)
+	if _, err := parser.ParseFile(token.NewFileSet(), "app.go", code, parser.AllErrors); err != nil {
+		t.Fatalf("generated Go invalid: %v\n%s", err, code)
+	}
+	for _, want := range []string{
+		`const DefaultTitle = "Ready"`,
+		`type Item struct`,
+		`func (i Item) Status() string`,
+		`var cardStyle = styles.Style`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Go missing %q:\n%s", want, code)
+		}
+	}
+}
+
+func TestTopLevelGoDeclSyntaxErrorLineMapping(t *testing.T) {
+	src := `mod app
+
+import "strings"
+
+type Item struct {
+	ID int
+	Title string
+	Done bool
+	Status() string
+}
+
+export component App() {
+	_ = strings.TrimSpace("x")
+	return <div />
+}
+`
+	_, err := CompileSource(src, DefaultOptions())
+	if err == nil || !strings.Contains(err.Error(), "E005") {
+		t.Fatalf("expected E005 error for method inside struct, got: %v", err)
+	}
+	// `Status() string` is on line 9 of the .gox source
+	if !strings.Contains(err.Error(), ":9:") {
+		t.Errorf("expected error mapped to line 9, got:\n%v", err)
+	}
+}

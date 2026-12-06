@@ -26,6 +26,7 @@ type parser struct {
 
 func (p *parser) parseFile() (*File, error) {
 	file := &File{}
+	seenDecl := false
 
 	for {
 		p.skipWhitespaceAndComments()
@@ -57,6 +58,9 @@ func (p *parser) parseFile() (*File, error) {
 			file.Module = name
 
 		case "from":
+			if seenDecl {
+				return nil, p.errf("imports ('from' / 'import') must appear before top-level Go declarations and components")
+			}
 			imp, err := p.parseGoxImport()
 			if err != nil {
 				return nil, err
@@ -64,13 +68,28 @@ func (p *parser) parseFile() (*File, error) {
 			file.GoxImports = append(file.GoxImports, imp)
 
 		case "import":
+			if seenDecl {
+				return nil, p.errf("imports ('from' / 'import') must appear before top-level Go declarations and components")
+			}
 			imps, err := p.parseGoImports()
 			if err != nil {
 				return nil, err
 			}
 			file.GoImports = append(file.GoImports, imps...)
 
+		case "type", "const", "var", "func":
+			if file.Module == "" {
+				return nil, p.errf("missing 'mod <name>' before top-level %q declaration", kw)
+			}
+			seenDecl = true
+			decl, err := p.parseGoDecl(kw)
+			if err != nil {
+				return nil, err
+			}
+			file.GoDecls = append(file.GoDecls, decl)
+
 		case "export":
+			seenDecl = true
 			p.readIdent()
 			p.skipWhitespaceAndComments()
 			if p.peekIdent() != "component" {
@@ -83,6 +102,7 @@ func (p *parser) parseFile() (*File, error) {
 			file.Components = append(file.Components, comp)
 
 		case "component":
+			seenDecl = true
 			comp, err := p.parseComponent(false)
 			if err != nil {
 				return nil, err
@@ -99,6 +119,124 @@ func (p *parser) parseFile() (*File, error) {
 	}
 
 	return file, nil
+}
+
+func (p *parser) parseGoDecl(kw string) (GoDecl, error) {
+	startLine := p.line
+	startPos := p.pos
+
+	braceDepth := 0
+	parenDepth := 0
+	bracketDepth := 0
+	sawBodyBrace := false
+	var lastNonSpace byte
+
+	isContChar := func(b byte) bool {
+		switch b {
+		case '=', ',', '+', '-', '*', '/', '%', '&', '|', '^', '!', ':', '.', '<', '>':
+			return true
+		default:
+			return false
+		}
+	}
+
+	for !p.eof() {
+		ch := p.peek()
+		if ch == '"' || ch == '\'' || ch == '`' {
+			if _, err := p.readRawGoLiteral(); err != nil {
+				return GoDecl{}, err
+			}
+			lastNonSpace = '"'
+			continue
+		}
+		if strings.HasPrefix(p.src[p.pos:], "//") {
+			for !p.eof() && p.peek() != '\n' {
+				p.advance()
+			}
+			continue
+		}
+		if strings.HasPrefix(p.src[p.pos:], "/*") {
+			p.advance()
+			p.advance()
+			closed := false
+			for !p.eof() {
+				if strings.HasPrefix(p.src[p.pos:], "*/") {
+					p.advance()
+					p.advance()
+					closed = true
+					break
+				}
+				p.advance()
+			}
+			if !closed {
+				return GoDecl{}, p.errf("unterminated block comment in top-level %s declaration", kw)
+			}
+			continue
+		}
+
+		if braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 {
+			if kw == "func" {
+				if sawBodyBrace {
+					// Peek past horizontal spaces to see if `{` follows (e.g. `func() struct{...} {`)
+					i := p.pos
+					for i < len(p.src) && (p.src[i] == ' ' || p.src[i] == '\t' || p.src[i] == '\r') {
+						i++
+					}
+					if i >= len(p.src) || p.src[i] != '{' {
+						break
+					}
+				}
+			} else {
+				if ch == ';' {
+					p.advance()
+					break
+				}
+				if ch == '\n' && lastNonSpace != 0 && !isContChar(lastNonSpace) {
+					break
+				}
+			}
+		}
+
+		p.advance()
+		switch ch {
+		case '{':
+			braceDepth++
+			if parenDepth == 0 && bracketDepth == 0 {
+				sawBodyBrace = true
+			}
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		}
+		if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
+			lastNonSpace = ch
+		}
+	}
+
+	if kw == "func" && !sawBodyBrace {
+		return GoDecl{}, p.errf("unterminated top-level func declaration")
+	}
+	if braceDepth > 0 || parenDepth > 0 || bracketDepth > 0 {
+		return GoDecl{}, p.errf("unterminated top-level %s declaration", kw)
+	}
+
+	return GoDecl{
+		Code: strings.TrimSpace(p.src[startPos:p.pos]),
+		Line: startLine,
+	}, nil
 }
 
 // from "ui" use { Card, Button, Badge }

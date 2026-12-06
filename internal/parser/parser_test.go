@@ -206,3 +206,61 @@ export component Counter(a int, b int) {
 		t.Errorf("child[3] = %#v, want TextNode(' terminées')", span.Children[3])
 	}
 }
+
+func TestParseTopLevelGoDeclsAndOrdering(t *testing.T) {
+	src := `mod app
+
+import (
+	"fmt"
+	"govex/styles"
+)
+
+const defaultLabel = "Task"
+
+type (
+	Status string
+	Item struct {
+		ID    int
+		Title string
+	}
+)
+
+type Renderer interface {
+	RenderLabel() string
+}
+
+var cardStyle = styles.Style{
+	Padding: styles.Px(12),
+	Hover:   &styles.Style{Bg: styles.Colors.Gray100},
+}
+
+func (i Item) Label() string {
+	return fmt.Sprintf("#%d %s", i.ID, i.Title)
+}
+
+func formatSum(a int) int {
+	return (a + 1)
+}
+
+export component App() {
+	return <div style={cardStyle}>{formatSum(1)}</div>
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(f.GoDecls) != 6 {
+		t.Fatalf("expected 6 GoDecls, got %d: %#v", len(f.GoDecls), f.GoDecls)
+	}
+
+	// Reject import placed after top-level Go declarations
+	badOrder := `mod app
+type Item struct { ID int }
+import "fmt"
+export component App() { return <div /> }
+`
+	if _, err := Parse(badOrder); err == nil {
+		t.Fatalf("expected ordering error when import appears after top-level type")
+	}
+}

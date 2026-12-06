@@ -5,8 +5,16 @@ type File struct {
 	Module     string
 	GoxImports []GoxImport
 	GoImports  []GoImport
+	GoDecls    []GoDecl
 	Styles     []StyleBlock
 	Components []*Component
+}
+
+// GoDecl represents a top-level reusable Go declaration (type, const, var, func)
+// placed outside components and after imports.
+type GoDecl struct {
+	Code string
+	Line int
 }
 
 // StyleBlock represents a `@style(...)` CSS block.

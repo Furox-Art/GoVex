@@ -8,6 +8,14 @@ import (
     "taskboard/core/services"
 )
 
+
+type Item struct {
+    ID   int
+    Title    string
+    Done     bool
+    Status() string
+}
+
 export component App() {
     db := services.DefaultStore()
 

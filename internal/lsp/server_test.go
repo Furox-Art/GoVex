@@ -649,3 +649,51 @@ func TestURIToPathCrossPlatform(t *testing.T) {
 		})
 	}
 }
+
+func TestTopLevelGoDeclShadowAndE005Diagnostic(t *testing.T) {
+	src := `mod app
+
+import "govex/styles"
+
+type Item struct {
+	ID int
+}
+
+var cardStyle = styles.Style{
+	Padding: styles.Px(12),
+}
+
+func doubleSum(x int) int {
+	return (x + x)
+}
+
+export component App() {
+	return (
+		<div style={cardStyle}>{doubleSum(2)}</div>
+	)
+}
+`
+	doc := buildShadowGo(src)
+	if !strings.Contains(doc.Code, "return (x + x)") {
+		t.Errorf("expected top-level func return(x+x) preserved verbatim in shadow, got:\n%s", doc.Code)
+	}
+	if strings.Count(doc.Code, "\n") != strings.Count(src, "\n") {
+		t.Errorf("shadow line count changed")
+	}
+
+	badSrc := `mod app
+
+type Item struct {
+	ID int
+	Status() string
+}
+
+export component App() {
+	return <div />
+}
+`
+	diags := ValidateDocument(filepath.Join(t.TempDir(), "App.gox"), badSrc)
+	if !diags.ContainsCode("E005") {
+		t.Fatalf("expected E005 diagnostic for invalid top-level struct, got: %+v", diags)
+	}
+}
