@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -364,5 +365,112 @@ func TestWebSocketReconnectRecoverPreservesBinds(t *testing.T) {
 	next := readTestWSMessage(t, br)
 	if next.Type != "patch" || !strings.Contains(next.HTML, "Draft Form:2") {
 		t.Fatalf("expected Draft Form:2 after event, got %+v", next)
+	}
+}
+
+func rawWSUpgradeRequest(t *testing.T, tsURL, origin string) (net.Conn, string) {
+	t.Helper()
+	host := strings.TrimPrefix(tsURL, "http://")
+	conn, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	keyBytes := make([]byte, 16)
+	_, _ = rand.Read(keyBytes)
+	wsKey := base64.StdEncoding.EncodeToString(keyBytes)
+
+	originHdr := ""
+	if origin != "" {
+		originHdr = "Origin: " + origin + "\r\n"
+	}
+	fmt.Fprintf(conn, "GET /_gox/ws HTTP/1.1\r\nHost: %s\r\n%sUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", host, originHdr, wsKey)
+
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil {
+		conn.Close()
+		t.Fatalf("read status: %v", err)
+	}
+	return conn, statusLine
+}
+
+func TestWebSocketOriginCheckBlocksCSWSH(t *testing.T) {
+	app := New("Test", func(ctx *goxrt.Context) goxrt.Component {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Init"}
+	})
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+
+	// Cross-origin request must be rejected with 403 Forbidden
+	c1, s1 := rawWSUpgradeRequest(t, ts.URL, "https://evil.example")
+	c1.Close()
+	if !strings.Contains(s1, "403") {
+		t.Fatalf("expected 403 Forbidden for cross-origin WebSocket, got %q", s1)
+	}
+
+	// Non-HTTP(S) Origin must be rejected with 403 Forbidden
+	c2, s2 := rawWSUpgradeRequest(t, ts.URL, "javascript:alert(1)")
+	c2.Close()
+	if !strings.Contains(s2, "403") {
+		t.Fatalf("expected 403 Forbidden for invalid scheme Origin, got %q", s2)
+	}
+
+	// Same-origin request must succeed with 101 Switching Protocols
+	c3, s3 := rawWSUpgradeRequest(t, ts.URL, ts.URL)
+	c3.Close()
+	if !strings.Contains(s3, "101") {
+		t.Fatalf("expected 101 Switching Protocols for same-origin WebSocket, got %q", s3)
+	}
+
+	// Custom CheckOrigin hook allows explicitly trusted origin
+	app.CheckOrigin = func(r *http.Request) bool {
+		return r.Header.Get("Origin") == "https://trusted.example"
+	}
+	c4, s4 := rawWSUpgradeRequest(t, ts.URL, "https://trusted.example")
+	c4.Close()
+	if !strings.Contains(s4, "101") {
+		t.Fatalf("expected 101 Switching Protocols for custom CheckOrigin, got %q", s4)
+	}
+}
+
+type authTestKey struct{}
+
+type authTestComp struct {
+	user string
+}
+
+func (c *authTestComp) Render(w io.Writer) error {
+	_, err := fmt.Fprintf(w, `<div>user:%s</div>`, c.user)
+	return err
+}
+
+func TestAuthMiddlewareRequestContextPropagation(t *testing.T) {
+	app := New("Auth", func(ctx *goxrt.Context) goxrt.Component {
+		user, _ := ctx.ReqCtx.Value(authTestKey{}).(string)
+		return &authTestComp{user: user}
+	})
+
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), authTestKey{}, "alice")
+		app.ServeHTTP(w, r.WithContext(ctx))
+	})
+
+	// 1. SSR request sees authenticated user from ReqCtx
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	wrapped.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "user:alice") {
+		t.Fatalf("expected SSR HTML to render user:alice, got: %s", rec.Body.String())
+	}
+
+	// 2. WebSocket session also inherits ReqCtx from auth middleware
+	ts := httptest.NewServer(wrapped)
+	defer ts.Close()
+	conn, br := dialTestWS(t, ts.URL)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	msg := readTestWSMessage(t, br)
+	if !strings.Contains(msg.HTML, "user:alice") {
+		t.Fatalf("expected WebSocket patch to render user:alice, got: %+v", msg)
 	}
 }

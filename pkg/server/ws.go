@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,23 @@ import (
 const (
 	wsGUID         = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 	wsWriteTimeout = 10 * time.Second
+	wsMaxFrameSize = 256 << 10
 )
+
+func checkSameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
 
 // wsConn is a minimal, zero-dependency RFC 6455 WebSocket connection.
 type wsConn struct {
@@ -106,8 +123,8 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 			}
 		}
 
-		// Guard against absurdly large frames (8 MiB max for POC)
-		if payloadLen > 8<<20 {
+		// Guard against oversized single or fragmented incoming frames
+		if payloadLen > wsMaxFrameSize || uint64(len(full))+payloadLen > wsMaxFrameSize {
 			return nil, errors.New("ws: frame too large")
 		}
 

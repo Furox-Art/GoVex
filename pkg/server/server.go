@@ -27,11 +27,12 @@ type ComponentFactory func(ctx *goxrt.Context) goxrt.Component
 
 // App serves a GoX application over HTTP (SSR) + WebSocket (live updates & @js bridge).
 type App struct {
-	Title   string
-	Styles  string
-	Factory ComponentFactory
-	DevMode bool
-	mux     *http.ServeMux
+	Title       string
+	Styles      string
+	Factory     ComponentFactory
+	DevMode     bool
+	CheckOrigin func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	mux         *http.ServeMux
 }
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
@@ -79,6 +80,7 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := goxrt.NewContext()
+	ctx.ReqCtx = r.Context()
 	comp := a.Factory(ctx)
 
 	ctx.BeginRender()
@@ -170,6 +172,15 @@ const (
 )
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
+	check := a.CheckOrigin
+	if check == nil {
+		check = checkSameOrigin
+	}
+	if !check(r) {
+		http.Error(w, "websocket origin not allowed", http.StatusForbidden)
+		return
+	}
+
 	ws, err := upgradeWebSocket(w, r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -185,6 +196,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		events:  make(chan clientMessage, wsEventQueueSize),
 		pending: make(map[string]chan jsEvalResult),
 	}
+	sess.rtCtx.ReqCtx = ctx
 	sess.rtCtx.Bridge = sess
 	sess.comp = a.Factory(sess.rtCtx)
 	sess.rtCtx.OnDirty = func() {
