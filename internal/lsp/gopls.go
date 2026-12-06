@@ -188,10 +188,10 @@ func startGoplsClient(workDir string) (*goplsClient, error) {
 			"textDocument": map[string]any{
 				"completion": map[string]any{
 					"completionItem": map[string]any{
-						"snippetSupport":          true,
-						"documentationFormat":     []string{"markdown", "plaintext"},
-						"insertReplaceSupport":    false,
-						"resolveSupport":          map[string]any{"properties": []string{"documentation", "detail"}},
+						"snippetSupport":       true,
+						"documentationFormat":  []string{"markdown", "plaintext"},
+						"insertReplaceSupport": false,
+						"resolveSupport":       map[string]any{"properties": []string{"documentation", "detail"}},
 					},
 				},
 				"hover": map[string]any{

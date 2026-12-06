@@ -24,10 +24,11 @@ type StyleBlock struct {
 }
 
 // GoxImport represents:
-//   from "ui" use { Card, Button, Badge }  (IsNamed: true)
-//   from "ui" use ui                       (IsNamed: false -> imports `mod ui` namespace)
-//   from "css" use "app.css"               (IsCSS: true, Files: ["app.css"])
-//   from "css" use { "a.css", "b.css" }    (IsNamed: true, IsCSS: true, Files: ["a.css", "b.css"])
+//
+//	from "ui" use { Card, Button, Badge }  (IsNamed: true)
+//	from "ui" use ui                       (IsNamed: false -> imports `mod ui` namespace)
+//	from "css" use "app.css"               (IsCSS: true, Files: ["app.css"])
+//	from "css" use { "a.css", "b.css" }    (IsNamed: true, IsCSS: true, Files: ["a.css", "b.css"])
 type GoxImport struct {
 	From    string
 	IsNamed bool
@@ -115,11 +116,11 @@ func (*ElementNode) nodeKind() string { return "element" }
 
 // Attr represents an HTML/JSX attribute on an ElementNode.
 type Attr struct {
-	Name    string
-	Kind    AttrKind
-	Value   string  // Raw string value or Go expression
-	JSCall  *JSCall // Non-nil when Kind == AttrJS
-	Line    int
+	Name   string
+	Kind   AttrKind
+	Value  string  // Raw string value or Go expression
+	JSCall *JSCall // Non-nil when Kind == AttrJS
+	Line   int
 }
 
 type AttrKind int

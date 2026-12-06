@@ -1,0 +1,391 @@
+package parser
+
+import (
+	"strings"
+	"unicode"
+)
+
+// parseElement parses `<Tag attr=...>...</Tag>` or `<Tag ... />`.
+func (p *parser) parseElement() (*ElementNode, error) {
+	line := p.line
+	if !p.consume('<') {
+		return nil, p.errf("expected '<' to start HTML/JSX element")
+	}
+
+	tag := p.readTagName()
+	if tag == "" {
+		return nil, p.errf("expected tag name after '<'")
+	}
+
+	el := &ElementNode{
+		Tag:         tag,
+		IsComponent: isComponentTag(tag),
+		Line:        line,
+	}
+
+	// Parse attributes
+	for {
+		p.skipWhitespaceAndComments()
+		if p.eof() {
+			return nil, p.errf("unterminated opening tag <%s>", tag)
+		}
+		if p.consumeString("/>") {
+			el.SelfClosing = true
+			return el, nil
+		}
+		if p.consume('>') {
+			break
+		}
+		attr, err := p.parseAttr()
+		if err != nil {
+			return nil, err
+		}
+		el.Attrs = append(el.Attrs, attr)
+	}
+
+	// Parse children until </Tag>
+	children, err := p.parseChildren(tag)
+	if err != nil {
+		return nil, err
+	}
+	el.Children = children
+	return el, nil
+}
+
+func (p *parser) parseAttr() (Attr, error) {
+	line := p.line
+	name := p.readAttrName()
+	if name == "" {
+		return Attr{}, p.errf("expected attribute name")
+	}
+	p.skipWhitespaceAndComments()
+
+	if !p.consume('=') {
+		return Attr{Name: name, Kind: AttrBool, Line: line}, nil
+	}
+	p.skipWhitespaceAndComments()
+
+	if p.peek() == '"' {
+		val, err := p.readQuotedString()
+		if err != nil {
+			return Attr{}, err
+		}
+		return Attr{Name: name, Kind: AttrString, Value: val, Line: line}, nil
+	}
+
+	if p.consume('{') {
+		p.skipWhitespaceAndComments()
+		if strings.HasPrefix(p.src[p.pos:], "@js") {
+			jsCall, err := p.parseJSCall(false, true)
+			if err != nil {
+				return Attr{}, err
+			}
+			p.skipWhitespaceAndComments()
+			if !p.consume('}') {
+				return Attr{}, p.errf("expected '}' after @js(...) attribute")
+			}
+			if p.activeComp != nil {
+				p.activeComp.JSCalls = append(p.activeComp.JSCalls, jsCall)
+			}
+			return Attr{
+				Name:   name,
+				Kind:   AttrJS,
+				Value:  jsCall.Code,
+				JSCall: &jsCall,
+				Line:   line,
+			}, nil
+		}
+
+		expr := strings.TrimSpace(p.readUntilMatching('{', '}'))
+		return Attr{Name: name, Kind: AttrExpr, Value: expr, Line: line}, nil
+	}
+
+	return Attr{}, p.errf("expected '\"' or '{' for attribute %q value", name)
+}
+
+func (p *parser) parseChildren(closingTag string) ([]Node, error) {
+	var children []Node
+
+	for !p.eof() {
+		// Check for closing tag </closingTag>
+		if closingTag != "" && strings.HasPrefix(p.src[p.pos:], "</") {
+			p.advance()
+			p.advance()
+			endTag := p.readTagName()
+			p.skipWhitespaceAndComments()
+			if !p.consume('>') {
+				return nil, p.errf("expected '>' after '</%s'", endTag)
+			}
+			if endTag != closingTag {
+				return nil, p.errf("mismatched closing tag </%s>, expected </%s>", endTag, closingTag)
+			}
+			return children, nil
+		}
+
+		// End of control-flow block `}`
+		if closingTag == "" && p.peek() == '}' {
+			p.advance()
+			return children, nil
+		}
+
+		// HTML comment <!-- ... -->
+		if strings.HasPrefix(p.src[p.pos:], "<!--") {
+			p.advance()
+			p.advance()
+			p.advance()
+			p.advance()
+			for !p.eof() && !strings.HasPrefix(p.src[p.pos:], "-->") {
+				p.advance()
+			}
+			if !p.eof() {
+				p.advance()
+				p.advance()
+				p.advance()
+			}
+			continue
+		}
+
+		// Nested element
+		if p.peek() == '<' {
+			child, err := p.parseElement()
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, child)
+			continue
+		}
+
+		// Embedded Go block: @go(...)
+		if strings.HasPrefix(p.src[p.pos:], "@go") {
+			gb, err := p.parseGoBlock()
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, gb)
+			continue
+		}
+
+		// Expression interpolation {expr} or {@go(...)}
+		if p.peek() == '{' {
+			line := p.line
+			p.advance()
+			savedPos, savedLine := p.pos, p.line
+			p.skipWhitespaceAndComments()
+			if strings.HasPrefix(p.src[p.pos:], "@go") {
+				gb, err := p.parseGoBlock()
+				if err != nil {
+					return nil, err
+				}
+				p.skipWhitespaceAndComments()
+				if !p.consume('}') {
+					return nil, p.errf("expected '}' after {@go(...)}")
+				}
+				children = append(children, gb)
+				continue
+			}
+			p.pos, p.line = savedPos, savedLine
+			expr := strings.TrimSpace(p.readUntilMatching('{', '}'))
+			children = append(children, &ExprNode{Expr: expr, Line: line})
+			continue
+		}
+
+		// Literal text until '<', '{', '@go', or '}' (when inside a block)
+		line := p.line
+		text := p.readJSXText(closingTag == "")
+		if normalized := normalizeJSXText(text); normalized != "" {
+			children = append(children, &TextNode{Text: normalized, Line: line})
+		}
+	}
+
+	if closingTag != "" {
+		return nil, p.errf("unclosed tag <%s>", closingTag)
+	}
+	return nil, p.errf("unclosed control flow block: missing '}'")
+}
+
+// parseGoBlock parses `@go(...)` inside HTML/JSX.
+// Inside `@go(...)`, arbitrary Go code is preserved verbatim and any embedded `<Tag>...</Tag>`
+// is parsed as an ElementNode segment.
+func (p *parser) parseGoBlock() (*GoBlockNode, error) {
+	line := p.line
+	if !p.consumeString("@go") {
+		return nil, p.errf("expected '@go'")
+	}
+	p.skipHorizontalSpace()
+	if !p.consume('(') {
+		return nil, p.errf("expected '(' after '@go'")
+	}
+
+	gb := &GoBlockNode{Line: line}
+	var codeBuf strings.Builder
+	parenDepth := 1
+
+	flushCode := func() {
+		if codeBuf.Len() > 0 {
+			gb.Segments = append(gb.Segments, GoSegment{Code: codeBuf.String()})
+			codeBuf.Reset()
+		}
+	}
+
+	for !p.eof() {
+		ch := p.peek()
+
+		// Preserve Go comments
+		if strings.HasPrefix(p.src[p.pos:], "//") {
+			start := p.pos
+			for !p.eof() && p.peek() != '\n' {
+				p.advance()
+			}
+			codeBuf.WriteString(p.src[start:p.pos])
+			continue
+		}
+		if strings.HasPrefix(p.src[p.pos:], "/*") {
+			start := p.pos
+			p.advance()
+			p.advance()
+			for !p.eof() && !strings.HasPrefix(p.src[p.pos:], "*/") {
+				p.advance()
+			}
+			if !p.eof() {
+				p.advance()
+				p.advance()
+			}
+			codeBuf.WriteString(p.src[start:p.pos])
+			continue
+		}
+
+		// Preserve Go string/rune literals
+		if ch == '"' || ch == '\'' || ch == '`' {
+			lit, err := p.readRawGoLiteral()
+			if err != nil {
+				return nil, err
+			}
+			codeBuf.WriteString(lit)
+			continue
+		}
+
+		if ch == '(' {
+			parenDepth++
+			codeBuf.WriteByte(p.advance())
+			continue
+		}
+		if ch == ')' {
+			parenDepth--
+			p.advance()
+			if parenDepth == 0 {
+				flushCode()
+				return gb, nil
+			}
+			codeBuf.WriteByte(')')
+			continue
+		}
+
+		// Detect embedded JSX element `<Tag...>` vs Go `<` comparison operator:
+		// A JSX element starts with `<` followed immediately by an ASCII letter,
+		// and is preceded by whitespace/start/`{`/`(`/`:`/`;` (not an identifier, number, `)`, `]`).
+		if ch == '<' && p.looksLikeJSXStart(codeBuf.String()) {
+			flushCode()
+			el, err := p.parseElement()
+			if err != nil {
+				return nil, err
+			}
+			gb.Segments = append(gb.Segments, GoSegment{Element: el})
+			continue
+		}
+
+		codeBuf.WriteByte(p.advance())
+	}
+
+	return nil, p.errf("unterminated @go(...) block: missing ')'")
+}
+
+// looksLikeJSXStart distinguishes `<li ...>` from Go comparisons like `i < n` or channel `<-`.
+func (p *parser) looksLikeJSXStart(precedingCode string) bool {
+	if p.pos+1 >= len(p.src) {
+		return false
+	}
+	next := p.src[p.pos+1]
+	if !((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')) {
+		return false
+	}
+	// If preceded by a newline (new statement line), `<Tag` is a JSX element (not a Go `<` comparison).
+	trailingWS := precedingCode[len(strings.TrimRight(precedingCode, " \t\r\n")):]
+	if strings.Contains(trailingWS, "\n") {
+		return true
+	}
+	trimmed := strings.TrimRight(precedingCode, " \t\r\n")
+	if trimmed == "" {
+		return true
+	}
+	last := trimmed[len(trimmed)-1]
+	switch last {
+	case '{', '}', ';', ':', '(', ',':
+		return true
+	}
+	return false
+}
+
+func (p *parser) readJSXText(stopAtRightBrace bool) string {
+	start := p.pos
+	for !p.eof() {
+		ch := p.peek()
+		if ch == '<' || ch == '{' {
+			break
+		}
+		if ch == '@' && strings.HasPrefix(p.src[p.pos:], "@go") {
+			break
+		}
+		if stopAtRightBrace && ch == '}' {
+			break
+		}
+		p.advance()
+	}
+	return p.src[start:p.pos]
+}
+
+// normalizeJSXText collapses runs of whitespace to single spaces while preserving
+// inline leading/trailing spaces (e.g. `{a} / {b} terminées`) and trimming pure-indentation newlines.
+func normalizeJSXText(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+
+	// Preserve a single leading space only if leading whitespace has no newline (inline text after `{expr}` or `<tag>`)
+	leadWS := s[:len(s)-len(strings.TrimLeftFunc(s, unicode.IsSpace))]
+	trailWS := s[len(strings.TrimRightFunc(s, unicode.IsSpace)):]
+
+	var b strings.Builder
+	if leadWS != "" && !strings.Contains(leadWS, "\n") {
+		b.WriteByte(' ')
+	}
+
+	inSpace := false
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			if !inSpace {
+				b.WriteByte(' ')
+				inSpace = true
+			}
+		} else {
+			b.WriteRune(r)
+			inSpace = false
+		}
+	}
+
+	if trailWS != "" && !strings.Contains(trailWS, "\n") {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// isComponentTag returns true for `<Card>` or qualified `<ui.Card>`.
+func isComponentTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	if idx := strings.LastIndexByte(tag, '.'); idx != -1 && idx+1 < len(tag) {
+		return unicode.IsUpper(rune(tag[idx+1]))
+	}
+	return unicode.IsUpper(rune(tag[0]))
+}
