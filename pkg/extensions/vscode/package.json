@@ -2,7 +2,7 @@
   "name": "govex-lang",
   "displayName": "GoVex",
   "description": "Syntax highlighting, LSP diagnostics, completion, and file icons for GoVex (.gox) and _mod.gox files",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "newoxanamerym",
   "icon": "icons/gox-extension-256.png",
   "engines": {
@@ -79,6 +79,26 @@
           "meta.embedded.html.gox": "html",
           "meta.embedded.js.gox": "javascript",
           "meta.embedded.css.gox": "css"
+        }
+      }
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "goxState",
+        "superType": "variable",
+        "description": "GoVex reactive state variable"
+      },
+      {
+        "id": "goxDerived",
+        "superType": "variable",
+        "description": "GoVex render-recomputed derived variable"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "scopes": {
+          "goxState": ["variable.other.constant.gox", "variable.other.constant"],
+          "goxDerived": ["support.type.derived.gox", "entity.name.type"]
         }
       }
     ]

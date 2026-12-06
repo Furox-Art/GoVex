@@ -58,7 +58,7 @@
           "match": "\\b(state|derived)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.var.go" },
-            "2": { "name": "variable.other.assignment.go" }
+            "2": { "name": "variable.other.constant.gox" }
           }
         },
         {
@@ -201,15 +201,73 @@
       "name": "meta.embedded.expression.gox",
       "begin": "\\{",
       "beginCaptures": {
-        "0": { "name": "punctuation.section.embedded.begin.gox" }
+        "0": { "name": "punctuation.definition.template-expression.begin.gox" }
       },
       "end": "\\}",
       "endCaptures": {
-        "0": { "name": "punctuation.section.embedded.end.gox" }
+        "0": { "name": "punctuation.definition.template-expression.end.gox" }
       },
       "patterns": [
         { "include": "#go-block" },
         { "include": "#js-bridge" },
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.other.bracket.curly.go" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.other.bracket.curly.go" }
+          },
+          "patterns": [
+            { "include": "#go-zone" }
+          ]
+        },
+        {
+          "name": "keyword.operator.arrow.gox",
+          "match": "=>"
+        },
+        {
+          "name": "string.quoted.double.go",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.go",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.raw.go",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "constant.language.go",
+          "match": "\\b(true|false|nil|iota)\\b"
+        },
+        {
+          "name": "keyword.other.go",
+          "match": "\\b(func|return|if|else|for|range|switch|case|default|var|const|type|struct|interface|map|chan|go|defer|select|break|continue)\\b"
+        },
+        {
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.go" }
+          }
+        },
+        {
+          "match": "(\\.)([a-zA-Z_][a-zA-Z0-9_]*)\\b(?!\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.other.period.go" },
+            "2": { "name": "variable.other.constant.property.gox" }
+          }
+        },
+        {
+          "name": "variable.other.constant.gox",
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+        },
         { "include": "source.go" }
       ]
     },
@@ -218,7 +276,7 @@
         {
           "match": "\\b(bind|on[A-Z][a-zA-Z0-9_]*)\\s*(=)",
           "captures": {
-            "1": { "name": "entity.other.attribute-name.event.gox" },
+            "1": { "name": "keyword.control.event.gox" },
             "2": { "name": "punctuation.separator.key-value.html" }
           }
         },

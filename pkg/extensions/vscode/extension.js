@@ -16,6 +16,13 @@ const virtualContents = new Map();
 const virtualChanged = new vscode.EventEmitter();
 const tempJSFiles = new Set();
 
+const SEMANTIC_TOKEN_TYPES = ["goxState", "goxDerived"];
+const SEMANTIC_TOKEN_MODIFIERS = ["declaration", "readonly"];
+const SEMANTIC_LEGEND = new vscode.SemanticTokensLegend(
+  SEMANTIC_TOKEN_TYPES,
+  SEMANTIC_TOKEN_MODIFIERS
+);
+
 function findGoxBinary() {
   const isWin = process.platform === "win32";
   const names = isWin ? ["govex.exe", "gox.exe"] : ["govex", "gox"];
@@ -257,6 +264,283 @@ function extractZones(text) {
   }
 
   return { cssRanges, jsRanges, goBlockRanges, htmlRanges };
+}
+
+function inRanges(ranges, pos) {
+  for (let i = 0; i < ranges.length; i++) {
+    if (pos >= ranges[i][0] && pos < ranges[i][1]) return true;
+  }
+  return false;
+}
+
+function buildLineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function offsetToLineCol(lineStarts, offset) {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lineStarts[mid] <= offset) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return { line: hi, col: offset - lineStarts[hi] };
+}
+
+function isJsxOpenTagStart(text, ltIdx) {
+  if (ltIdx + 1 >= text.length || !/[a-zA-Z]/.test(text[ltIdx + 1])) return false;
+  let k = ltIdx - 1;
+  while (k >= 0 && (text[k] === " " || text[k] === "\t")) k--;
+  if (k < 0) return true;
+  const prev = text[k];
+  if (prev === "\n" || prev === "\r" || prev === "(" || prev === "{" || prev === ">" || prev === ";" || prev === ",") {
+    return true;
+  }
+  if (prev === ">" && k > 0 && text[k - 1] === "=") return true;
+  if (k >= 5 && text.slice(k - 5, k + 1) === "return" && (k === 5 || !/[a-zA-Z0-9_]/.test(text[k - 6]))) {
+    return true;
+  }
+  return false;
+}
+
+function collectReactiveSemanticTokens(text) {
+  const { cssRanges, jsRanges, goBlockRanges, htmlRanges } = extractZones(text);
+  const stateVars = new Set();
+  const derivedVars = new Set();
+  const declOffsets = new Map();
+
+  const declRe = /^[ \t]*(state|derived)[ \t]+([a-zA-Z_][a-zA-Z0-9_]*)\b/gm;
+  let m;
+  while ((m = declRe.exec(text)) !== null) {
+    const kwOffset = m.index + m[0].indexOf(m[1]);
+    if (inRanges(cssRanges, kwOffset) || inRanges(jsRanges, kwOffset)) continue;
+    if (inRanges(htmlRanges, kwOffset) && !inRanges(goBlockRanges, kwOffset)) continue;
+    const name = m[2];
+    const nameOffset = m.index + m[0].length - name.length;
+    if (m[1] === "state") stateVars.add(name);
+    else derivedVars.add(name);
+    declOffsets.set(nameOffset, m[1]);
+  }
+
+  if (stateVars.size === 0 && derivedVars.size === 0) return [];
+
+  const lineStarts = buildLineStarts(text);
+  const tokens = [];
+  const pushToken = (offset, len, kind, isDecl) => {
+    const { line, col } = offsetToLineCol(lineStarts, offset);
+    const typeIdx = kind === "derived" ? 1 : 0;
+    let modMask = isDecl ? 1 : 0;
+    if (kind === "derived") modMask |= 2;
+    tokens.push({ line, col, len, typeIdx, modMask });
+  };
+
+  let inHtmlTagHeader = false;
+  let goJsxTagDepth = 0;
+  let inGoJsxTagHeader = false;
+  let jsxExprDepth = 0;
+
+  let i = 0;
+  while (i < text.length) {
+    if (inRanges(cssRanges, i)) {
+      i++;
+      continue;
+    }
+
+    const ch = text[i];
+
+    // Inside @js(...) / @js[T](...)
+    if (inRanges(jsRanges, i)) {
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < text.length) {
+          if (text[i] === "\\" && quote !== "`") {
+            i += 2;
+            continue;
+          }
+          if (text[i] === quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (ch === "/" && text[i + 1] === "/") {
+        const nl = text.indexOf("\n", i + 2);
+        i = nl === -1 ? text.length : nl + 1;
+        continue;
+      }
+      if (ch === "/" && text[i + 1] === "*") {
+        const end = text.indexOf("*/", i + 2);
+        i = end === -1 ? text.length : end + 2;
+        continue;
+      }
+      if (ch === "$" && i + 1 < text.length && /[a-zA-Z_]/.test(text[i + 1])) {
+        let j = i + 2;
+        while (j < text.length && /[a-zA-Z0-9_]/.test(text[j])) j++;
+        const ident = text.slice(i + 1, j);
+        if (derivedVars.has(ident)) pushToken(i + 1, ident.length, "derived", false);
+        else if (stateVars.has(ident)) pushToken(i + 1, ident.length, "state", false);
+        i = j;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    const inHtml = inRanges(htmlRanges, i) && !inRanges(goBlockRanges, i);
+    const inMarkup =
+      (inHtml && jsxExprDepth === 0) || (!inHtml && goJsxTagDepth > 0 && jsxExprDepth === 0);
+
+    if (inMarkup) {
+      const inHeader = inHtml ? inHtmlTagHeader : inGoJsxTagHeader;
+      if (text.startsWith("<!--", i)) {
+        const end = text.indexOf("-->", i + 4);
+        i = end === -1 ? text.length : end + 3;
+        continue;
+      }
+      if (inHeader && ch === '"') {
+        i++;
+        while (i < text.length) {
+          if (text[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (text[i] === '"') {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (ch === "{") {
+        jsxExprDepth = 1;
+        i++;
+        continue;
+      }
+      if (inHeader) {
+        if (ch === "/" && text[i + 1] === ">") {
+          if (inHtml) {
+            inHtmlTagHeader = false;
+          } else {
+            inGoJsxTagHeader = false;
+            if (goJsxTagDepth > 0) goJsxTagDepth--;
+          }
+          i += 2;
+          continue;
+        }
+        if (ch === ">") {
+          if (inHtml) inHtmlTagHeader = false;
+          else inGoJsxTagHeader = false;
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === "<") {
+        if (text[i + 1] === "/" && /[a-zA-Z]/.test(text[i + 2] || "")) {
+          const closeGt = text.indexOf(">", i + 2);
+          if (!inHtml && goJsxTagDepth > 0) goJsxTagDepth--;
+          i = closeGt === -1 ? text.length : closeGt + 1;
+          continue;
+        }
+        if (/[a-zA-Z]/.test(text[i + 1] || "")) {
+          if (inHtml) {
+            inHtmlTagHeader = true;
+          } else {
+            inGoJsxTagHeader = true;
+            goJsxTagDepth++;
+          }
+          i += 2;
+          while (i < text.length && /[a-zA-Z0-9_.-]/.test(text[i])) i++;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // Go code or JSX `{ ... }` expression
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < text.length) {
+        if (text[i] === "\\" && quote !== "`") {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      const nl = text.indexOf("\n", i + 2);
+      i = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+
+    if (jsxExprDepth > 0) {
+      if (ch === "{") {
+        jsxExprDepth++;
+        i++;
+        continue;
+      }
+      if (ch === "}") {
+        jsxExprDepth--;
+        i++;
+        continue;
+      }
+    }
+
+    if (!inHtml && jsxExprDepth === 0 && ch === "<" && isJsxOpenTagStart(text, i)) {
+      inGoJsxTagHeader = true;
+      goJsxTagDepth++;
+      i += 2;
+      while (i < text.length && /[a-zA-Z0-9_.-]/.test(text[i])) i++;
+      continue;
+    }
+
+    if (/[a-zA-Z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < text.length && /[a-zA-Z0-9_]/.test(text[j])) j++;
+      const ident = text.slice(i, j);
+      const isDerived = derivedVars.has(ident);
+      const isState = !isDerived && stateVars.has(ident);
+      if (isDerived || isState) {
+        const prevCh = i > 0 ? text[i - 1] : "";
+        let nextIdx = j;
+        while (nextIdx < text.length && (text[nextIdx] === " " || text[nextIdx] === "\t")) nextIdx++;
+        const isStructKey = text[nextIdx] === ":" && text[nextIdx + 1] !== "=";
+        if (prevCh !== "." && !isStructKey) {
+          const kind = isDerived ? "derived" : "state";
+          pushToken(i, ident.length, kind, declOffsets.has(i));
+        }
+      }
+      i = j;
+      continue;
+    }
+
+    i++;
+  }
+
+  return tokens;
 }
 
 function findEnclosingRange(offset, ranges) {
@@ -803,6 +1087,19 @@ function activate(context) {
   vscode.workspace.textDocuments.forEach(syncOpen);
 
   context.subscriptions.push(
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      { language: "gox" },
+      {
+        provideDocumentSemanticTokens(doc) {
+          const builder = new vscode.SemanticTokensBuilder(SEMANTIC_LEGEND);
+          for (const tok of collectReactiveSemanticTokens(doc.getText())) {
+            builder.push(tok.line, tok.col, tok.len, tok.typeIdx, tok.modMask);
+          }
+          return builder.build();
+        },
+      },
+      SEMANTIC_LEGEND
+    ),
     vscode.workspace.onDidOpenTextDocument(syncOpen),
     vscode.workspace.onDidChangeTextDocument((ev) => {
       if (!isGoxDoc(ev.document)) return;
@@ -955,4 +1252,4 @@ function deactivate() {
   tempJSFiles.clear();
 }
 
-module.exports = { activate, deactivate, detectCursorZone, extractZones };
+module.exports = { activate, deactivate, detectCursorZone, extractZones, collectReactiveSemanticTokens };
