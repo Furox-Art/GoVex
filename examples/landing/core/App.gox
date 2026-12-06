@@ -1,0 +1,132 @@
+mod app
+
+from "ui" use { SiteHeader, Hero, Services, SiteFooter }
+
+import (
+    "strings"
+    "govex/styles"
+)
+
+type Project struct {
+    Name        string
+    Category    string
+    Year        int
+    Status      string
+    Description string
+    Color       string
+}
+
+export component App() {
+    state filter = "All"
+    state name = ""
+    state email = ""
+    state message = ""
+    state sent = false
+
+    categories := []string{"All", "Identity", "Product", "Commerce"}
+
+    projects := []Project{
+        {Name: "Field Notes", Category: "Identity", Year: 2026, Status: "Live", Description: "A calm editorial system built around observation.", Color: "linear-gradient(135deg, #cfe3d2, #8fb89a)"},
+        {Name: "Common Ground", Category: "Product", Year: 2025, Status: "Shipped", Description: "A collaborative workspace for independent teams.", Color: "linear-gradient(135deg, #d6dcff, #8fa6ff)"},
+        {Name: "Northbank", Category: "Commerce", Year: 2025, Status: "In review", Description: "A focused storefront for an independent maker.", Color: "linear-gradient(135deg, #ffe3c4, #f2b27a)"},
+        {Name: "Lumen", Category: "Identity", Year: 2024, Status: "Shipped", Description: "Complete visual identity for a photography studio.", Color: "linear-gradient(135deg, #f1d6ff, #c79cf0)"},
+    }
+
+    pageStyle := styles.Style{
+        MinHeight: "100vh", Width: "calc(100% + 16px)", Margin: "-8px", Padding: "0 0 8px",
+        Bg: "#edf1eb", Color: "#263126", FontFamily: "'Trebuchet MS', sans-serif",
+        Extra: map[string]string{"scroll-behavior": "smooth", "overflow-x": "hidden", "box-sizing": "border-box", "background-image": "radial-gradient(circle at 12% 12%, rgba(246,196,115,.38), transparent 26%), radial-gradient(circle at 88% 70%, rgba(91,124,255,.14), transparent 30%)"},
+        Dark: &styles.Style{Bg: "#171c18", Color: "#edf2ed"},
+    }
+    sectionStyle := styles.Style{Width: "calc(100% - 32px)", MaxWidth: "1080px", Margin: "0 auto", Padding: "48px 0", Extra: map[string]string{"box-sizing": "border-box"}}
+    titleStyle := styles.Style{Margin: "0 0 20px", FontFamily: "Georgia, serif", FontSize: "32px", FontWeight: "500"}
+    filtersStyle := styles.Style{Display: "flex", FlexWrap: "wrap", Gap: "10px", Margin: "0 0 22px"}
+    chipStyle := styles.Style{MinHeight: "40px", Padding: "0 16px", Border: "1px solid rgba(49,90,59,.18)", Radius: "6px", Bg: "transparent", Color: "#315a3b", Cursor: "pointer", FontSize: "13px", FontWeight: "700", Transition: "transform .22s, background .22s", Hover: &styles.Style{Bg: "rgba(49,90,59,.07)", Extra: map[string]string{"transform": "translateY(-2px)"}}, Dark: &styles.Style{Border: "1px solid rgba(207,220,210,.18)", Color: "#cdd9cf"}}
+    chipActiveStyle := chipStyle.Merge(styles.Style{Bg: "#315a3b", Color: "#ffffff", Border: "0", Hover: &styles.Style{Bg: "#3d7049", Color: "#ffffff", Extra: map[string]string{"transform": "translateY(-2px)"}}})
+    gridStyle := styles.AutoGrid("250px", "18px")
+    cardStyle := styles.Style{Border: "1px solid rgba(255,255,255,.72)", Radius: "10px", Bg: "rgba(255,255,255,.75)", Shadow: "0 14px 40px rgba(48,62,48,.1)", Transition: "transform .25s", Extra: map[string]string{"overflow": "hidden", "animation": "dm-rise .6s cubic-bezier(.2,.8,.2,1) both"}, Hover: &styles.Style{Extra: map[string]string{"transform": "translateY(-4px)"}}, Dark: &styles.Style{Border: "1px solid rgba(255,255,255,.12)", Bg: "rgba(31,38,32,.92)"}}
+    cardBodyStyle := styles.Style{Padding: "18px"}
+    cardMetaStyle := styles.Style{Margin: "0", Color: "#778277", FontSize: "11px", FontWeight: "800", Extra: map[string]string{"text-transform": "uppercase", "letter-spacing": "1px"}}
+    cardTitleStyle := styles.Style{Margin: "6px 0", FontFamily: "Georgia, serif", FontSize: "24px", FontWeight: "500"}
+    cardTextStyle := styles.Style{Margin: "0", Color: "#667166", FontSize: "14px", LineHeight: "1.6", Dark: &styles.Style{Color: "#adb8ae"}}
+
+    contactStyle := styles.Style{Width: "100%", MaxWidth: "560px", Padding: "26px", Border: "1px solid rgba(255,255,255,.72)", Radius: "10px", Bg: "rgba(255,255,255,.75)", Shadow: "0 14px 40px rgba(48,62,48,.1)", Extra: map[string]string{"box-sizing": "border-box"}, Dark: &styles.Style{Border: "1px solid rgba(255,255,255,.12)", Bg: "rgba(31,38,32,.92)"}}
+    formStyle := styles.Col("14px")
+    fieldStyle := styles.Col("6px").Merge(styles.Style{FontSize: "12px", FontWeight: "700"})
+    inputStyle := styles.Style{Width: "100%", MinWidth: "0", Padding: "11px 12px", Border: "1px solid rgba(49,90,59,.25)", Radius: "6px", Bg: "rgba(255,255,255,.8)", Color: "#263126", FontSize: "14px", Extra: map[string]string{"box-sizing": "border-box"}, Focus: &styles.Style{Border: "1px solid #315a3b", Shadow: "0 0 0 4px rgba(49,90,59,.15)"}, Dark: &styles.Style{Border: "1px solid rgba(255,255,255,.14)", Bg: "rgba(255,255,255,.06)", Color: "#edf2ed"}}
+    sendStyle := styles.Style{MinHeight: "44px", Padding: "0 20px", Border: "0", Radius: "6px", Bg: "#315a3b", Color: "#ffffff", Cursor: "pointer", FontSize: "14px", FontWeight: "700", Shadow: "0 10px 24px rgba(49,90,59,.22)", Transition: "transform .22s", Hover: &styles.Style{Bg: "#3d7049", Extra: map[string]string{"transform": "translateY(-2px)"}}}
+    thanksStyle := styles.Style{Margin: "0", FontFamily: "Georgia, serif", FontSize: "22px", Color: "#315a3b", Dark: &styles.Style{Color: "#bdd4c1"}}
+
+    onSend := func() {
+        if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {
+            return
+        }
+        sent = true
+    }
+
+    return (
+        <div style={pageStyle}>
+            <SiteHeader />
+            <Hero />
+
+            <section id="projects" style={sectionStyle}>
+                <h2 style={titleStyle}>Selected projects</h2>
+                <div style={filtersStyle}>
+                    @go(
+                        for _, cat := range categories {
+                            chipS := chipStyle
+                            if cat == filter {
+                                chipS = chipActiveStyle
+                            }
+                            <button type="button" style={chipS} onClick={() => filter = cat}>{cat}</button>
+                        }
+                    )
+                </div>
+                <div style={gridStyle}>
+                    @go(
+                        for _, project := range projects {
+                            if filter == "All" || project.Category == filter {
+                                swatch := styles.Style{Height: "120px", Extra: map[string]string{"background-image": project.Color}}
+                                <article style={cardStyle}>
+                                    <div style={swatch}></div>
+                                    <div style={cardBodyStyle}>
+                                        <p style={cardMetaStyle}>{project.Category} · {project.Year} · {project.Status}</p>
+                                        <h3 style={cardTitleStyle}>{project.Name}</h3>
+                                        <p style={cardTextStyle}>{project.Description}</p>
+                                    </div>
+                                </article>
+                            }
+                        }
+                    )
+                </div>
+            </section>
+
+            <Services />
+
+            <section id="contact" style={sectionStyle}>
+                <h2 style={titleStyle}>Let's talk about your project</h2>
+                <div style={contactStyle}>
+                    @go(if sent {
+                        <p style={thanksStyle}>Thank you {name}, we'll get back to you soon.</p>
+                    } else {
+                        <form style={formStyle} onSubmit={onSend}>
+                            <label style={fieldStyle}><span>Name</span><input style={inputStyle} bind={name} placeholder="Your name" required /></label>
+                            <label style={fieldStyle}><span>Email</span><input style={inputStyle} type="email" bind={email} placeholder="you@example.com" required /></label>
+                            <label style={fieldStyle}><span>Message</span><textarea style={inputStyle} bind={message} rows="4" placeholder="Tell us about your project"></textarea></label>
+                            <button style={sendStyle} type="submit">Send</button>
+                        </form>
+                    })
+                </div>
+            </section>
+
+            <SiteFooter />
+        </div>
+    )
+}
+
+
+@style(
+    @keyframes dm-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+    @keyframes dm-pulse { 0% { box-shadow: 0 0 0 0 rgba(99,168,115,.55); } 70% { box-shadow: 0 0 0 8px rgba(99,168,115,0); } 100% { box-shadow: 0 0 0 0 rgba(99,168,115,0); } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+)
