@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"io"
@@ -41,6 +42,7 @@ type childEntry struct {
 
 // Context holds per-instance reactivity, event dispatch, child reconciliation, and @js bridge hooks.
 type Context struct {
+	ReqCtx   context.Context // HTTP/WebSocket request context (carries auth middleware values and cancellation)
 	Bridge   JSBridge
 	OnDirty  func()
 	Handlers map[string]func(args []any)
@@ -63,7 +65,7 @@ func NewContext() *Context {
 }
 
 // BeginRender marks the start of a render pass so unused child instances can be pruned afterward
-// and per-render dynamic style rules start fresh.
+// and per-render dynamic style rules and event handlers start fresh.
 func (c *Context) BeginRender() {
 	if c == nil {
 		return
@@ -73,6 +75,7 @@ func (c *Context) BeginRender() {
 	for _, entry := range c.children {
 		entry.seen = false
 	}
+	c.Handlers = make(map[string]func(args []any))
 	c.styleRules = make(map[string]string)
 	c.styleOrder = nil
 }
@@ -130,6 +133,16 @@ func (c *Context) ChildCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.children)
+}
+
+// HandlerCount returns the number of currently registered event handlers (for metrics/tests).
+func (c *Context) HandlerCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.Handlers)
 }
 
 // PropsSig builds a deterministic string signature from component prop values.

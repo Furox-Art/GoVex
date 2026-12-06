@@ -262,7 +262,7 @@ func (r *devRunner) rebuildAndSwap() error {
 
 	cmd := exec.Command(r.binPath)
 	cmd.Dir = r.builder.ProjectDir
-	cmd.Env = append(os.Environ(), "GOX_ADDR="+r.internalAddr)
+	cmd.Env = append(os.Environ(), "GOX_ADDR="+r.internalAddr, "GOX_DEV=1")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {

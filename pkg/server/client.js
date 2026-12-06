@@ -3,20 +3,27 @@
   const root = document.getElementById("gox-root");
   if (!root) return;
 
+  const isDev = root.getAttribute("data-gox-dev") === "1";
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   let ws = null;
   let retryDelay = 150;
   let hasConnectedOnce = false;
 
   function connect() {
-    ws = new WebSocket(`${proto}//${location.host}/_gox/ws`);
+    const isReconnect = hasConnectedOnce;
+    const wsPath = isReconnect && !isDev ? "/_gox/ws?recover=1" : "/_gox/ws";
+    ws = new WebSocket(`${proto}//${location.host}${wsPath}`);
 
     ws.onopen = () => {
       retryDelay = 150;
-      if (hasConnectedOnce) {
-        // Server restarted (e.g. gox dev binary swap) — reload cleanly for fresh CSS + state
-        location.reload();
-        return;
+      if (isReconnect) {
+        if (isDev) {
+          // Dev server restarted (e.g. govex dev binary swap) — reload cleanly for fresh CSS + state
+          location.reload();
+          return;
+        }
+        // Production reconnect: preserve half-filled DOM inputs in memory without browser storage or page reload
+        send({ type: "recover", binds: collectBinds(root) });
       }
       hasConnectedOnce = true;
     };
@@ -58,17 +65,19 @@
     };
 
     ws.onclose = async () => {
-      // In `gox dev`, if the rebuild failed, reload immediately to show the Error Overlay
-      try {
-        const res = await fetch("/_gox/dev-status", { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.ok === false && data.error) {
-            location.reload();
-            return;
+      if (isDev) {
+        // In `govex dev`, if the rebuild failed, reload immediately to show the Error Overlay
+        try {
+          const res = await fetch("/_gox/dev-status", { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.ok === false && data.error) {
+              location.reload();
+              return;
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
       setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 1.5, 4000);
     };

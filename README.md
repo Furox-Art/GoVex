@@ -23,8 +23,24 @@ GoVex is an experimental, Go-first full-stack web UI framework powered by **Vex*
   - `@go(...)`: Native Go control flow (`for`, `if`, `switch`) embedded directly in HTML markup.
   - `@js(...)` / `@js[T](...)`: Explicit browser interop with mandatory `$var` Go-to-JS injection (preventing accidental server data leaks).
   - `@style(...)` / `from "css" use "..."`: Scoped or global native CSS injected automatically.
-- **Responsive by Design (`govex/styles`)**: Flutter-inspired typed Go structs supporting `Sm`, `Md`, `Lg`, `Xl` breakpoints, `Hover`, `Focus`, `Active`, `Dark`, `@container` queries, and layout helpers (`AutoGrid`, `Stack`, `Fluid`) — compiled into deduplicated native CSS with **zero JavaScript overhead**.
+- **Responsive by Design (`govex/styles`)**: Flutter-inspired typed Go structs supporting `Sm`, `Md`, `Lg`, `Xl` breakpoints, `Hover`, `Focus`, `Active`, `Dark`, `@container` queries, and layout helpers (`AutoGrid`, `Stack`, `Fluid`), compiled into deduplicated native CSS with **zero JavaScript overhead**.
 - **Built-in IDE & Dev Tooling**: Hot-reload proxy (`govex dev`) with a browser error overlay, plus a built-in LSP backed by `gopls` and a VS Code extension (`govex_ext.vsix`).
+
+### Why not `templ` + `htmx`?
+
+`templ` and `htmx` are mature, production-proven, and the right choice today if you want stateless HTTP endpoints and battle-tested stability. GoVex explores a different point in the design space: a **stateful, LiveView-style component model** in Go:
+
+- **No endpoint & selector plumbing**: Components own local `state`, `derived` values, and Go event closures (`onClick={() => filter = cat}`) directly, without writing custom HTTP routes, request parsing glue, or coordinating `hx-target` / `hx-swap-oob` selectors when one state change updates multiple parts of the UI.
+- **Automatic DOM morphing & child reconciliation**: State changes re-render and morph the DOM in place while preserving input focus and reusing unchanged child component instances.
+- **Explicit, typed Go ↔ Browser interop**: Go handlers can invoke browser APIs and await typed return values (`title := @js[string](window.prompt("Rename:", $current))`) with mandatory `$var` whitelisting, while pure UI actions (`onClick={@js(...)}`) run strictly in the browser with zero server round-trip.
+- **Single zero-dependency toolchain**: The compiler, typed responsive CSS (`govex/styles`), WebSocket runtime, hot-reload dev proxy (`govex dev`), and LSP ship in one pure-Go stdlib binary with no Node.js or CSS bundler.
+
+### How reactivity works (and tradeoffs)
+
+- **Server-driven handlers (`/_gox/ws`)**: Regular Go handlers (`onClick={...}`, `onSubmit={...}`) run on the Go server over a persistent WebSocket. Each tab gets a serialized, bounded event queue (preventing state races), updates `state` / `derived`, prunes stale handlers and child instances on render, and pushes a patch morphed into the DOM by the ~3 KB `client.js`.
+- **Client-side fast paths**: `bind={...}` inputs buffer locally in the browser (zero WebSocket round-trip per keystroke; flushed on the next event), and `onClick={@js(...)}` executes 100% client-side with zero network latency.
+- **Latency**: Server-handled events cost `1×` network RTT (typically ~20–60 ms on regional servers). That works well for CRUD apps, dashboards, and internal tools, and is not intended for offline-first apps or 60 fps canvas/drag interactions (which belong in `@js(...)`).
+- **Per-user state & current tradeoffs**: Each open tab holds one lightweight session in server RAM (reaped automatically via 25 s heartbeat pings, 60 s read timeouts, and 10 s write deadlines). On a WebSocket reconnect in production, in-DOM `bind=` form inputs are resynchronized in memory (with zero browser storage or page reload), while non-bound transient `state` resets on restart, so durable data should live in a database/store and horizontal scaling requires sticky sessions. Patches currently send the root component's rendered HTML to be morphed on the client (static/dynamic template diffing is planned).
 
 ---
 

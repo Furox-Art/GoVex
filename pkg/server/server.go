@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -26,10 +27,12 @@ type ComponentFactory func(ctx *goxrt.Context) goxrt.Component
 
 // App serves a GoX application over HTTP (SSR) + WebSocket (live updates & @js bridge).
 type App struct {
-	Title   string
-	Styles  string
-	Factory ComponentFactory
-	mux     *http.ServeMux
+	Title       string
+	Styles      string
+	Factory     ComponentFactory
+	DevMode     bool
+	CheckOrigin func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	mux         *http.ServeMux
 }
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
@@ -37,6 +40,7 @@ func New(title string, factory ComponentFactory) *App {
 	app := &App{
 		Title:   title,
 		Factory: factory,
+		DevMode: os.Getenv("GOX_DEV") == "1",
 		mux:     http.NewServeMux(),
 	}
 	app.mux.HandleFunc("/", app.handleIndex)
@@ -76,6 +80,7 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := goxrt.NewContext()
+	ctx.ReqCtx = r.Context()
 	comp := a.Factory(ctx)
 
 	ctx.BeginRender()
@@ -98,6 +103,11 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rootAttr := ""
+	if a.DevMode {
+		rootAttr = ` data-gox-dev="1"`
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="fr">
@@ -109,10 +119,10 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <style id="gox-dynamic-styles">%s</style>
 </head>
 <body>
-  <div id="gox-root">%s</div>
+  <div id="gox-root"%s>%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, a.Title, css, dynCSS, body.String())
+</html>`, a.Title, css, dynCSS, rootAttr, body.String())
 }
 
 // Wire protocol messages
@@ -146,6 +156,7 @@ type wsSession struct {
 	cancel    context.CancelFunc
 	rtCtx     *goxrt.Context
 	comp      goxrt.Component
+	events    chan clientMessage
 	renderMu  sync.Mutex
 	lastHTML  string
 	lastCSS   string
@@ -155,11 +166,21 @@ type wsSession struct {
 }
 
 const (
-	wsPingInterval = 25 * time.Second
-	wsReadTimeout  = 60 * time.Second
+	wsPingInterval   = 25 * time.Second
+	wsReadTimeout    = 60 * time.Second
+	wsEventQueueSize = 64
 )
 
 func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
+	check := a.CheckOrigin
+	if check == nil {
+		check = checkSameOrigin
+	}
+	if !check(r) {
+		http.Error(w, "websocket origin not allowed", http.StatusForbidden)
+		return
+	}
+
 	ws, err := upgradeWebSocket(w, r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -172,8 +193,10 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		ctx:     ctx,
 		cancel:  cancel,
 		rtCtx:   goxrt.NewContext(),
+		events:  make(chan clientMessage, wsEventQueueSize),
 		pending: make(map[string]chan jsEvalResult),
 	}
+	sess.rtCtx.ReqCtx = ctx
 	sess.rtCtx.Bridge = sess
 	sess.comp = a.Factory(sess.rtCtx)
 	sess.rtCtx.OnDirty = func() {
@@ -184,6 +207,18 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		_ = ws.Close()
 		sess.failAllPending(errors.New("websocket disconnected"))
+	}()
+
+	// Dedicated per-session event worker serializes state mutations without blocking the WS read loop for @js[T](...)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-sess.events:
+				sess.handleEvent(ev)
+			}
+		}
 	}()
 
 	// Heartbeat goroutine: pings client periodically so dead tabs are reaped cleanly
@@ -204,8 +239,13 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Initial render to bind server-side handlers on this live session
-	sess.pushPatch()
+	if r.URL.Query().Get("recover") == "1" {
+		// Prime binders/handlers without pushing an initial patch that would overwrite half-filled DOM inputs
+		sess.primeRender()
+	} else {
+		// Initial render to bind server-side handlers on this live session
+		sess.pushPatch()
+	}
 
 	for {
 		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
@@ -220,9 +260,12 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch msg.Type {
-		case "event":
-			// Run event handler in a goroutine so synchronous @js[T](...) calls don't block the WS read loop!
-			go sess.handleEvent(msg)
+		case "event", "recover":
+			select {
+			case sess.events <- msg:
+			default:
+				// Backpressure: drop excess events when the per-session queue is full
+			}
 
 		case "js_result":
 			sess.resolvePending(msg.ID, msg.Value, msg.Error)
@@ -237,7 +280,23 @@ func (s *wsSession) handleEvent(msg clientMessage) {
 	}
 	s.renderMu.Unlock()
 
+	if msg.Type == "recover" {
+		s.pushPatch()
+		return
+	}
 	s.rtCtx.Dispatch(msg.ID, nil)
+}
+
+func (s *wsSession) primeRender() {
+	s.renderMu.Lock()
+	defer s.renderMu.Unlock()
+
+	s.rtCtx.BeginRender()
+	err := s.comp.Render(io.Discard)
+	s.rtCtx.EndRender()
+	if err != nil {
+		log.Printf("gox render error: %v", err)
+	}
 }
 
 func (s *wsSession) pushPatch() {
@@ -277,7 +336,10 @@ func (s *wsSession) sendJSON(msg serverMessage) {
 	if err != nil {
 		return
 	}
-	_ = s.ws.WriteText(data)
+	if err := s.ws.WriteText(data); err != nil {
+		s.cancel()
+		_ = s.ws.Close()
+	}
 }
 
 // ExecJS implements goxrt.JSBridge (fire-and-forget @js(...)).
@@ -311,12 +373,15 @@ func (s *wsSession) EvalJS(code string, vars map[string]any) (any, error) {
 		Vars: vars,
 	})
 
+	timer := time.NewTimer(60 * time.Second)
+	defer timer.Stop()
+
 	select {
 	case res := <-ch:
 		return res.val, res.err
 	case <-s.ctx.Done():
 		return nil, s.ctx.Err()
-	case <-time.After(60 * time.Second):
+	case <-timer.C:
 		return nil, errors.New("gox: @js eval timed out")
 	}
 }
