@@ -6,7 +6,7 @@
 
 GoVex is an experimental, Go-first full-stack web UI framework powered by **Vex**, a custom `.gox` (_Go XML / Go Markup eXtension_) to `.go` compiler. It compiles single-file Go components into a standalone native binary with **zero Node.js**, **zero external runtime dependencies**, and **zero bundler**.
 
-[![GoVex dev demo: TaskFlow served with hot reload, then add, complete, delete and dark mode](docs/media/demo.gif)](docs/media/demo.mp4)
+[![GoVex dev demo: TaskFlow served with hot reload, then add, complete, delete and dark mode](./docs/media/demo.gif)](./docs/media/demo.mp4)
 
 _`govex dev` compiling and serving TaskFlow, a CRUD demo app (click for the 36 s video)._
 
