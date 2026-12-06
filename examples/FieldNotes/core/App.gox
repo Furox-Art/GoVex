@@ -194,7 +194,7 @@ export component App() {
     metricValueStyle := styles.Style{Margin: "7px 0 3px", FontFamily: "Georgia, serif", FontSize: "34px", LineHeight: "1"}
     metricNoteStyle := styles.Style{Color: "#718075", FontSize: "11px"}
 
-    selectedProject := projects[selected]
+    derived selectedProject = projects[selected]
 
     return (
         <main style={pageStyle}>

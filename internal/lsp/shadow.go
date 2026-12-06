@@ -15,17 +15,17 @@ type shadowDoc struct {
 }
 
 var (
-	reModDecl       = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
-	reExportComp    = regexp.MustCompile(`^(\s*)export\s+component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
-	reLocalComp     = regexp.MustCompile(`^(\s*)component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
+	reModDecl         = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
+	reExportComp      = regexp.MustCompile(`^(\s*)export\s+component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
+	reLocalComp       = regexp.MustCompile(`^(\s*)component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
 	reStateTyped      = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reStateInferred   = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reDerivedTyped    = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reDerivedInferred = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
-	reFromImport    = regexp.MustCompile(`^\s*from\s+"`)
-	reGoxStyleImp   = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server))"`)
-	reJSTyped       = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
-	reJSUntyped     = regexp.MustCompile(`@js\(`)
+	reFromImport      = regexp.MustCompile(`^\s*from\s+"`)
+	reGoxStyleImp     = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server))"`)
+	reJSTyped         = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
+	reJSUntyped       = regexp.MustCompile(`@js\(`)
 )
 
 // buildShadowGo transforms a .gox file into a line-for-line Go file for `gopls`.

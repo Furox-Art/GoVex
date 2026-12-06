@@ -104,6 +104,13 @@ from "css" use { "reset.css", "theme.css" }
   state items = store.List()
   state input string = ""
   ```
+- **Derived state (`derived`)**:
+  ```go
+  state selected = 0
+  derived selectedProject = projects[selected]
+  derived summary string = selectedProject.Name + " (" + selectedProject.Status + ")"
+  ```
+  Ordinary Go variables declared in a component body (`:=`) run **once at mount**, whereas `derived` declarations are initialized at mount and **automatically recomputed at the start of every render** (while remaining accessible to both event handlers and JSX). Multiple `derived` declarations can chain onto earlier `state` or `derived` values in top-to-bottom order.
 - **Two-way form binding**:
   ```html
   <input bind={input} placeholder="Search..." />
@@ -155,3 +162,4 @@ Vex and the LSP emit structured diagnostics across `.gox` and `_mod.gox` files:
 | `E030` | Error | `mod <name>` declaration mismatches the `_mod.gox` directory alias or expected module. |
 | `E031` | Error | Referenced component is not exported (`export component`) or not found. |
 | `E032` | Error | Circular dependency detected across GoX modules. |
+| `W033` | Warning | Top-level Go variable in a component body reads reactive state at mount only (suggests `derived`). |

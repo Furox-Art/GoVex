@@ -25,9 +25,10 @@ type Diagnostic struct {
 }
 
 // Format renders the diagnostic in the canonical GoX format:
-//   App.gox:3:6  E001 unknown alias "uii" in _mod.gox
-//                available aliases: root, ui, css
-//                did you mean "ui"?
+//
+//	App.gox:3:6  E001 unknown alias "uii" in _mod.gox
+//	             available aliases: root, ui, css
+//	             did you mean "ui"?
 func (d Diagnostic) Format() string {
 	loc := d.File
 	if loc == "" {

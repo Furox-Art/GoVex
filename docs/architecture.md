@@ -40,7 +40,7 @@ GoVex splits responsibilities cleanly between **compile-time code generation** (
 | Package | Responsibility |
 | --- | --- |
 | `cmd/govex` | CLI entrypoint (`dev`, `build`, `lsp`, `parse`, `compile`). |
-| `internal/parser` | Lexer/parser for `.gox` files (`mod`, `from`, `import`, `component`, `state`, HTML/JSX, `@go`, `@js`, `@style`). |
+| `internal/parser` | Lexer/parser for `.gox` files (`mod`, `from`, `import`, `component`, `state`, `derived`, HTML/JSX, `@go`, `@js`, `@style`). |
 | `internal/modfile` | Parser and validator for `_mod.gox` / `_mods.gox` alias manifests (`E010`–`E021`, `W022`). |
 | `internal/vex` | `.gox` -> `.go` transpiler, import & cycle validation (`E001`–`E032`), sibling component resolution, and event/HTML emission. |
 | `internal/diag` | Canonical structured diagnostics (`file:line:col Code message + hints`) and Levenshtein suggestions. |
@@ -81,5 +81,5 @@ User projects that also contain a root `go.mod` automatically have their module 
 
 To give editors full Go type checking, hover docs, completion, and go-to-definition inside `.gox` files:
 
-1. `shadow.go` translates each `.gox` buffer into a **1:1 line-preserving** shadow `.go` file (`colDeltas` maps column shifts where `mod` becomes `package` or `state` becomes `:=`).
+1. `shadow.go` translates each `.gox` buffer into a **1:1 line-preserving** shadow `.go` file (`colDeltas` maps column shifts where `mod` becomes `package` or `state`/`derived` become `:=`).
 2. `internal/lsp/server.go` handles GoX-native features (`from` completion scoped to `_mod.gox`, `.css` completions, component/CSS go-to-definition, and Vex/modfile diagnostics) and proxies Go expressions/imports to a managed `gopls` subprocess.
