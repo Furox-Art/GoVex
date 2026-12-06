@@ -540,7 +540,7 @@ export component Header() { return <h1 /> }
 			foundUI = true
 		case "{ ... }":
 			foundBraces = true
-		case "@go(...)", "@js(...)", "state", "export component":
+		case "@go(...)", "@js(...)", "state", "derived", "export component":
 			foundNoise = true
 		}
 	}
@@ -695,5 +695,56 @@ export component App() {
 	diags := ValidateDocument(filepath.Join(t.TempDir(), "App.gox"), badSrc)
 	if !diags.ContainsCode("E005") {
 		t.Fatalf("expected E005 diagnostic for invalid top-level struct, got: %+v", diags)
+	}
+}
+
+func TestDerivedShadowAndW033Diagnostic(t *testing.T) {
+	src := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	derived current = projects[selected]
+	derived label string = current
+	return <div>{label}</div>
+}
+`
+	doc := buildShadowGo(src)
+	if strings.Count(doc.Code, "\n") != strings.Count(src, "\n") {
+		t.Fatalf("shadow line count changed")
+	}
+	if !strings.Contains(doc.Code, "current := projects[selected]") {
+		t.Errorf("expected inferred derived rewritten in shadow Go, got:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, "var label string = current") {
+		t.Errorf("expected typed derived rewritten in shadow Go, got:\n%s", doc.Code)
+	}
+	if doc.ColDeltas[5] != len("current := ")-len("derived current = ") {
+		t.Errorf("unexpected ColDeltas[5] = %d", doc.ColDeltas[5])
+	}
+	if doc.ColDeltas[6] != len("var label string = ")-len("derived label string = ") {
+		t.Errorf("unexpected ColDeltas[6] = %d", doc.ColDeltas[6])
+	}
+
+	appPath := filepath.Join(t.TempDir(), "App.gox")
+	staleSrc := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	selectedProject := projects[selected]
+	return <div>{selectedProject}</div>
+}
+`
+	diags := ValidateDocument(appPath, staleSrc)
+	if !diags.ContainsCode("W033") {
+		t.Fatalf("expected W033 diagnostic for stale derived variable, got: %+v", diags)
+	}
+	if diags[0].Line != 6 {
+		t.Errorf("expected W033 on line 6, got line %d", diags[0].Line)
+	}
+
+	if cleanDiags := ValidateDocument(appPath, src); len(cleanDiags) != 0 {
+		t.Fatalf("expected 0 diagnostics for valid derived syntax, got: %+v", cleanDiags)
 	}
 }

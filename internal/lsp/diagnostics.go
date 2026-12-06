@@ -18,7 +18,7 @@ import (
 func (s *Server) publishDiagnostics(uri, text string, runGoCheck bool) {
 	filePath := uriToPath(uri)
 	diags := ValidateDocument(filePath, text)
-	if len(diags) == 0 && runGoCheck && filePath != "" && !modfile.IsModFile(filepath.Base(filePath)) {
+	if !diags.HasErrors() && runGoCheck && filePath != "" && !modfile.IsModFile(filepath.Base(filePath)) {
 		diags = append(diags, typecheckGoInProject(filePath, text)...)
 	}
 	lspDiags := make([]lspDiagnostic, 0, len(diags))
@@ -116,7 +116,7 @@ func ValidateDocument(filePath, text string) diag.List {
 			Message:  err.Error(),
 		}}
 	}
-	return nil
+	return vex.Lint(astFile, opts)
 }
 
 func extractLineFromErr(msg string) int {

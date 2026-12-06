@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/newoxanamerym/GoVex/internal/modfile"
+	goxparser "github.com/newoxanamerym/GoVex/internal/parser"
 )
 
 const taskBoardFixture = `mod tasks
@@ -587,5 +588,136 @@ export component App() {
 	// `Status() string` is on line 9 of the .gox source
 	if !strings.Contains(err.Error(), ":9:") {
 		t.Errorf("expected error mapped to line 9, got:\n%v", err)
+	}
+}
+
+func TestCompileDerivedState(t *testing.T) {
+	src := `mod app
+
+export component App() {
+	type Project struct {
+		Name string
+	}
+
+	projects := []Project{
+		{Name: "Field Notes"},
+		{Name: "Northbank"},
+	}
+
+	formatName := func(p Project) string {
+		return "[" + p.Name + "]"
+	}
+
+	state selected = 0
+	derived selectedProject = projects[selected]
+	derived label string = formatName(selectedProject)
+
+	selectNext := func() {
+		selected = (selected + 1) % len(projects)
+		_ = label
+	}
+
+	return (
+		<div>
+			<h1>{selectedProject.Name}</h1>
+			<span>{label}</span>
+			<button type="button" onClick={selectNext}>Next</button>
+		</div>
+	)
+}
+`
+	res, err := CompileSource(src, DefaultOptions())
+	if err != nil {
+		t.Fatalf("CompileSource failed: %v", err)
+	}
+	code := string(res)
+	if _, err := parser.ParseFile(token.NewFileSet(), "app.go", code, parser.AllErrors); err != nil {
+		t.Fatalf("generated Go invalid: %v\n%s", err, code)
+	}
+	for _, want := range []string{
+		"selectedProject := projects[selected]",
+		"var label string = formatName(selectedProject)",
+		"selectedProject = projects[selected]",
+		"label = formatName(selectedProject)",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Go missing %q:\n%s", want, code)
+		}
+	}
+}
+
+func TestLintStaleDerivedWarningW033(t *testing.T) {
+	staleSrc := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	label := "selected"
+	selectedProject := projects[selected]
+	var selectedCopy = selectedProject
+	onNext := func() {
+		selected = 1
+	}
+	return (
+		<div>
+			<span>{label}</span>
+			<span>{selectedCopy}</span>
+			<button onClick={onNext}>Next</button>
+		</div>
+	)
+}
+`
+	astFile, err := goxparser.Parse(staleSrc)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	opts := DefaultOptions()
+	opts.SourceFile = "App.gox"
+	warnings := Lint(astFile, opts)
+	if len(warnings) != 1 {
+		t.Fatalf("expected 1 W033 warning, got %d: %+v", len(warnings), warnings)
+	}
+	if warnings[0].Code != "W033" || warnings[0].Line != 7 {
+		t.Errorf("unexpected warning: %+v (want W033 on line 7)", warnings[0])
+	}
+	if len(warnings[0].Hints) == 0 || !strings.Contains(warnings[0].Hints[0], "derived selectedProject = projects[selected]") {
+		t.Errorf("expected derived hint, got: %+v", warnings[0].Hints)
+	}
+
+	// Test var declaration also triggers W033
+	varSrc := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	var selectedProject string = projects[selected]
+	return <div>{selectedProject}</div>
+}
+`
+	varAST, err := goxparser.Parse(varSrc)
+	if err != nil {
+		t.Fatalf("Parse varSrc failed: %v", err)
+	}
+	varWarnings := Lint(varAST, opts)
+	if len(varWarnings) != 1 || varWarnings[0].Code != "W033" || varWarnings[0].Line != 6 {
+		t.Fatalf("expected 1 W033 warning on line 6 for var decl, got: %+v", varWarnings)
+	}
+
+	// Test derived produces 0 warnings
+	cleanSrc := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	derived selectedProject = projects[selected]
+	return <div>{selectedProject}</div>
+}
+`
+	cleanAST, err := goxparser.Parse(cleanSrc)
+	if err != nil {
+		t.Fatalf("Parse cleanSrc failed: %v", err)
+	}
+	if cleanWarnings := Lint(cleanAST, opts); len(cleanWarnings) != 0 {
+		t.Fatalf("expected 0 warnings for derived, got: %+v", cleanWarnings)
 	}
 }

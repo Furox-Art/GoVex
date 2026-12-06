@@ -55,7 +55,7 @@
           }
         },
         {
-          "match": "\\b(state)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(state|derived)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.var.go" },
             "2": { "name": "variable.other.assignment.go" }

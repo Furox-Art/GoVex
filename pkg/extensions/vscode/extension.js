@@ -537,7 +537,7 @@ const JS_GLOBALS = [
 
 function extractGoVarsForJS(text) {
   const vars = new Set();
-  const stateRe = /^\s*state\s+([a-zA-Z_][a-zA-Z0-9_]*)/gm;
+  const stateRe = /^\s*(?:state|derived)\s+([a-zA-Z_][a-zA-Z0-9_]*)/gm;
   const declRe = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:=/gm;
   let m;
   while ((m = stateRe.exec(text)) !== null) vars.add(m[1]);

@@ -122,6 +122,13 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 		if _, err := vex.CompileFile(path, b.GenDir, opts); err != nil {
 			return err
 		}
+		if astFile, parseErr := parser.Parse(string(data)); parseErr == nil {
+			lintOpts := opts
+			lintOpts.SourceFile = path
+			for _, w := range vex.Lint(astFile, lintOpts) {
+				fmt.Printf("  %s %s\n", Yellow("⚠"), Yellow(w.Format()))
+			}
+		}
 		b.hashes[path] = hash
 		compiled++
 		return nil

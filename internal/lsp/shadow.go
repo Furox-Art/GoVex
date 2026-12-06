@@ -18,8 +18,10 @@ var (
 	reModDecl       = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
 	reExportComp    = regexp.MustCompile(`^(\s*)export\s+component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
 	reLocalComp     = regexp.MustCompile(`^(\s*)component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
-	reStateTyped    = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
-	reStateInferred = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reStateTyped      = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
+	reStateInferred   = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reDerivedTyped    = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
+	reDerivedInferred = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reFromImport    = regexp.MustCompile(`^\s*from\s+"`)
 	reGoxStyleImp   = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server))"`)
 	reJSTyped       = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
@@ -175,6 +177,22 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 		if m := reStateTyped.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + "var " + m[3] + " " + strings.TrimSpace(m[4]) + " = "
+			origBeforeInit := line[:len(line)-len(m[5])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[5]
+			continue
+		}
+
+		// 8b. `derived name = expr` -> `name := expr`
+		if m := reDerivedInferred.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + m[3] + " := "
+			origBeforeInit := line[:len(line)-len(m[4])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[4]
+			continue
+		}
+		if m := reDerivedTyped.FindStringSubmatch(line); m != nil {
 			prefixBeforeInit := m[1] + "var " + m[3] + " " + strings.TrimSpace(m[4]) + " = "
 			origBeforeInit := line[:len(line)-len(m[5])]
 			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
