@@ -199,7 +199,7 @@ GoVex is **early-stage and experimental**. APIs and syntax may evolve based on r
 - Editor support beyond VS Code
 
 ### How to contribute
-
+Thanks for considering contributing to GoVex. 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for the codebase map, testing instructions (`go test -count=1 -race ./...`), and open improvement areas.
 - Looking for a first task? See the issues labelled [`good first issue`](https://github.com/newoxanamerym/GoVex/labels/good%20first%20issue) and [`help wanted`](https://github.com/newoxanamerym/GoVex/labels/help%20wanted).
 - New examples, documentation fixes and bug reports are all welcome.
