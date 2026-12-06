@@ -57,10 +57,12 @@ type Component struct {
 	Name         string
 	Params       []Param
 	States       []StateDecl
+	Derived      []DerivedDecl
 	JSCalls      []JSCall
 	Styles       []StyleBlock
 	EarlyReturns []EarlyReturn
-	GoLogic      string // Raw Go logic (excluding top-level state decls and final return view)
+	GoLogic      string // Raw Go logic (excluding top-level state/derived decls and final return view)
+	GoLogicLine  int    // 1-based starting line of GoLogic in source
 	View         Node   // The main returned HTML/JSX root node
 	Line         int
 }
@@ -76,6 +78,15 @@ type StateDecl struct {
 	Name string
 	Type string // Optional explicit type
 	Init string // Initializer Go expression
+	Line int
+}
+
+// DerivedDecl represents `derived selectedProject = projects[selected]` or `derived label string = ...`.
+// Derived values are initialized once at mount and automatically recomputed at the start of every render.
+type DerivedDecl struct {
+	Name string
+	Type string // Optional explicit type
+	Expr string // Go expression recomputed on every render
 	Line int
 }
 

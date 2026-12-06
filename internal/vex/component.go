@@ -54,8 +54,8 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	// Note: In a component, early returns may appear before state declarations (e.g. `tasks, err := db.GetTasks(...)`),
 	// so we split GoLogic if needed or emit state declarations right before handlers.
 	// To preserve exact user ordering when state depends on vars from GoLogic (like `state items = tasks`),
-	// we emit the setup part of GoLogic, then state declarations, then the remaining GoLogic.
-	setupLogic, handlerLogic := splitLogicForStates(comp.GoLogic, comp.States)
+	// we emit the setup part of GoLogic, then state/derived declarations, then the remaining GoLogic.
+	setupLogic, handlerLogic := splitLogicForStates(comp.GoLogic, comp.States, comp.Derived)
 
 	if setupLogic != "" {
 		rewritten, err := c.rewriteGoLogic(setupLogic, comp)
@@ -81,6 +81,18 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 		c.buf.WriteByte('\n')
 	}
 
+	for _, d := range comp.Derived {
+		if d.Type != "" {
+			fmt.Fprintf(&c.buf, "\tvar %s %s = %s\n", d.Name, d.Type, d.Expr)
+		} else {
+			fmt.Fprintf(&c.buf, "\t%s := %s\n", d.Name, d.Expr)
+		}
+		fmt.Fprintf(&c.buf, "\t_ = %s\n", d.Name)
+	}
+	if len(comp.Derived) > 0 {
+		c.buf.WriteByte('\n')
+	}
+
 	if handlerLogic != "" {
 		rewritten, err := c.rewriteGoLogic(handlerLogic, comp)
 		if err != nil {
@@ -92,6 +104,9 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 
 	// Emit main render closure
 	c.buf.WriteString("\tcomp.render = func(w io.Writer) error {\n")
+	for _, d := range comp.Derived {
+		fmt.Fprintf(&c.buf, "\t\t%s = %s\n", d.Name, d.Expr)
+	}
 	if c.evtCounter > 0 {
 		c.buf.WriteString("\t\t__evtSeq := 0\n")
 		c.buf.WriteString("\t\t_ = __evtSeq\n")
@@ -133,16 +148,19 @@ func (c *compiler) collectCSS(comp *parser.Component) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// splitLogicForStates separates initial server-loading statements (which state initializers may reference)
-// from handler closures (which reference state variables).
-func splitLogicForStates(goLogic string, states []parser.StateDecl) (string, string) {
-	if len(states) == 0 || strings.TrimSpace(goLogic) == "" {
+// splitLogicForStates separates initial server-loading statements (which state/derived initializers may reference)
+// from handler closures and statements that reference reactive state/derived variables.
+func splitLogicForStates(goLogic string, states []parser.StateDecl, derived []parser.DerivedDecl) (string, string) {
+	if (len(states) == 0 && len(derived) == 0) || strings.TrimSpace(goLogic) == "" {
 		return goLogic, ""
 	}
 
-	stateNames := make(map[string]bool, len(states))
+	reactiveNames := make(map[string]bool, len(states)+len(derived))
 	for _, st := range states {
-		stateNames[st.Name] = true
+		reactiveNames[st.Name] = true
+	}
+	for _, d := range derived {
+		reactiveNames[d.Name] = true
 	}
 
 	lines := strings.Split(goLogic, "\n")
@@ -151,11 +169,17 @@ func splitLogicForStates(goLogic string, states []parser.StateDecl) (string, str
 
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		// Find the first top-level line that references any state variable (e.g. a handler closure)
-		// or defines a handler `:= func(`.
-		if braceDepth == 0 && (strings.Contains(trimmed, ":= func(") || referencesAnyIdent(trimmed, stateNames)) {
-			splitIdx = i
-			break
+		// Find the first top-level line that references any reactive variable or defines a closure using one.
+		if braceDepth == 0 {
+			if strings.Contains(trimmed, ":= func(") {
+				if closureBlockReferencesAny(lines, i, reactiveNames) {
+					splitIdx = i
+					break
+				}
+			} else if referencesAnyIdent(trimmed, reactiveNames) {
+				splitIdx = i
+				break
+			}
 		}
 		braceDepth += countNetBraces(line)
 	}
@@ -163,6 +187,20 @@ func splitLogicForStates(goLogic string, states []parser.StateDecl) (string, str
 	setup := strings.TrimSpace(strings.Join(lines[:splitIdx], "\n"))
 	rest := strings.TrimSpace(strings.Join(lines[splitIdx:], "\n"))
 	return setup, rest
+}
+
+func closureBlockReferencesAny(lines []string, start int, idents map[string]bool) bool {
+	depth := 0
+	for j := start; j < len(lines); j++ {
+		if referencesAnyIdent(lines[j], idents) {
+			return true
+		}
+		depth += countNetBraces(lines[j])
+		if depth <= 0 {
+			break
+		}
+	}
+	return false
 }
 
 func referencesAnyIdent(line string, idents map[string]bool) bool {

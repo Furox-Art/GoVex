@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 func (p *parser) parseComponent(exported bool) (*Component, error) {
@@ -86,6 +87,7 @@ func (p *parser) parseParams() ([]Param, error) {
 
 func (p *parser) parseComponentBody(comp *Component) error {
 	var goBuf strings.Builder
+	bodyStartLine := p.line
 	depth := 0
 
 	for !p.eof() {
@@ -129,7 +131,13 @@ func (p *parser) parseComponentBody(comp *Component) error {
 		if ch == '}' {
 			if depth == 0 {
 				p.advance()
-				comp.GoLogic = strings.TrimSpace(goBuf.String())
+				raw := goBuf.String()
+				trimmedLeft := strings.TrimLeftFunc(raw, unicode.IsSpace)
+				leadingNewlines := strings.Count(raw[:len(raw)-len(trimmedLeft)], "\n")
+				comp.GoLogic = strings.TrimSpace(raw)
+				if comp.GoLogic != "" {
+					comp.GoLogicLine = bodyStartLine + leadingNewlines
+				}
 				return nil
 			}
 			depth--
@@ -145,11 +153,15 @@ func (p *parser) parseComponentBody(comp *Component) error {
 
 		// Detect @style(...) inside component body
 		if ch == '@' && strings.HasPrefix(p.src[p.pos:], "@style") {
+			startLine := p.line
 			sb, err := p.parseStyleBlock()
 			if err != nil {
 				return err
 			}
 			comp.Styles = append(comp.Styles, sb)
+			for i := startLine; i < p.line; i++ {
+				goBuf.WriteByte('\n')
+			}
 			continue
 		}
 
@@ -172,11 +184,30 @@ func (p *parser) parseComponentBody(comp *Component) error {
 
 			// Top-level `state name [type] = expr`
 			if depth == 0 && word == "state" && p.peekIsHorizontalSpace() {
+				startLine := p.line
 				st, err := p.parseStateDecl()
 				if err != nil {
 					return err
 				}
 				comp.States = append(comp.States, st)
+				for i := startLine; i < p.line; i++ {
+					goBuf.WriteByte('\n')
+				}
+				continue
+			}
+
+			// Top-level `derived name [type] = expr`
+			// Only treat `derived` as a keyword when followed by an identifier (so `derived := 1` still works as plain Go).
+			if depth == 0 && word == "derived" && p.peekIsHorizontalSpace() && isIdentStart(p.peekAfterHorizontalSpace()) {
+				startLine := p.line
+				d, err := p.parseDerivedDecl()
+				if err != nil {
+					return err
+				}
+				comp.Derived = append(comp.Derived, d)
+				for i := startLine; i < p.line; i++ {
+					goBuf.WriteByte('\n')
+				}
 				continue
 			}
 
@@ -268,6 +299,37 @@ func (p *parser) parseStateDecl() (StateDecl, error) {
 		Name: name,
 		Type: strings.TrimSpace(typ.String()),
 		Init: strings.TrimSpace(initExpr),
+		Line: line,
+	}, nil
+}
+
+func (p *parser) parseDerivedDecl() (DerivedDecl, error) {
+	line := p.line
+	p.skipHorizontalSpace()
+	name := p.readIdent()
+	if name == "" {
+		return DerivedDecl{}, p.errf("expected variable name after 'derived'")
+	}
+	p.skipHorizontalSpace()
+
+	// Optional type before '='
+	var typ strings.Builder
+	for !p.eof() && p.peek() != '=' && p.peek() != '\n' {
+		typ.WriteByte(p.advance())
+	}
+	if !p.consume('=') {
+		return DerivedDecl{}, p.errf("expected '=' in derived declaration %q", name)
+	}
+	p.skipHorizontalSpace()
+
+	expr := strings.TrimSpace(p.readLineExpr())
+	if expr == "" {
+		return DerivedDecl{}, p.errf("expected expression after '=' in derived declaration %q", name)
+	}
+	return DerivedDecl{
+		Name: name,
+		Type: strings.TrimSpace(typ.String()),
+		Expr: expr,
 		Line: line,
 	}, nil
 }

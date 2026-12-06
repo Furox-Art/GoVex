@@ -2,6 +2,7 @@ package parser
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -262,5 +263,43 @@ export component App() { return <div /> }
 `
 	if _, err := Parse(badOrder); err == nil {
 		t.Fatalf("expected ordering error when import appears after top-level type")
+	}
+}
+
+func TestParseDerivedDecl(t *testing.T) {
+	src := `mod app
+
+export component App() {
+	state selected = 0
+	projects := []string{"A", "B"}
+	derived current = projects[selected]
+	derived label string = current
+	derived := 1
+	_ = derived
+	return <div>{label}</div>
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(f.Components) != 1 {
+		t.Fatalf("Components len = %d, want 1", len(f.Components))
+	}
+	comp := f.Components[0]
+	if len(comp.Derived) != 2 {
+		t.Fatalf("Derived len = %d, want 2; got %+v", len(comp.Derived), comp.Derived)
+	}
+	if comp.Derived[0].Name != "current" || comp.Derived[0].Type != "" || comp.Derived[0].Expr != "projects[selected]" || comp.Derived[0].Line != 6 {
+		t.Errorf("unexpected Derived[0]: %+v", comp.Derived[0])
+	}
+	if comp.Derived[1].Name != "label" || comp.Derived[1].Type != "string" || comp.Derived[1].Expr != "current" || comp.Derived[1].Line != 7 {
+		t.Errorf("unexpected Derived[1]: %+v", comp.Derived[1])
+	}
+	if comp.GoLogicLine != 5 {
+		t.Errorf("GoLogicLine = %d, want 5", comp.GoLogicLine)
+	}
+	if !strings.Contains(comp.GoLogic, "derived := 1") {
+		t.Errorf("expected plain Go `derived := 1` preserved in GoLogic, got:\n%s", comp.GoLogic)
 	}
 }

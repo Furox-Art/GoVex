@@ -60,6 +60,17 @@ func (p *parser) skipHorizontalSpace() {
 	}
 }
 
+func (p *parser) peekAfterHorizontalSpace() byte {
+	i := p.pos
+	for i < len(p.src) && (p.src[i] == ' ' || p.src[i] == '\t') {
+		i++
+	}
+	if i >= len(p.src) {
+		return 0
+	}
+	return p.src[i]
+}
+
 func (p *parser) skipWhitespaceAndComments() {
 	for !p.eof() {
 		ch := p.peek()
