@@ -127,7 +127,7 @@ go run ./cmd/govex build examples/hello -o dist/hello
 | --- | --- |
 | [`examples/hello`](examples/hello) | Minimal app in this repository. Start here. |
 | [`examples/landing`](examples/landing) | A mini showcase site: sticky navigation, filterable project grid, contact form, responsive layout and dark mode. |
-| [GoXDemo (TaskFlow)](https://github.com/newoxanamerym/GoXDemo) | A complete CRUD app: modal forms with `bind=`, `state` and `derived`, a Go service layer, multi-file components, dark mode, and a delete confirmation dialog. |
+| [GoXDemo — TaskFlow](https://github.com/newoxanamerym/GoXDemo) | A complete CRUD app: modal forms with `bind=`, `state` and `derived`, a Go service layer, multi-file components, dark mode, and a delete confirmation dialog. |
 
 ### Anatomy of a multi-file app
 
