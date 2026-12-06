@@ -62,7 +62,7 @@ type mockBridge struct {
 	val any
 }
 
-func (m mockBridge) ExecJS(code string, vars map[string]any)          {}
+func (m mockBridge) ExecJS(code string, vars map[string]any)              {}
 func (m mockBridge) EvalJS(code string, vars map[string]any) (any, error) { return m.val, nil }
 
 func TestEvalJSSafeTypeCoercion(t *testing.T) {
@@ -85,9 +85,9 @@ type mockRuleStyle struct {
 	inline   string
 }
 
-func (m mockRuleStyle) HasRules() bool               { return m.hasRules }
+func (m mockRuleStyle) HasRules() bool                 { return m.hasRules }
 func (m mockRuleStyle) CompileClass() (string, string) { return m.cls, m.css }
-func (m mockRuleStyle) String() string               { return m.inline }
+func (m mockRuleStyle) String() string                 { return m.inline }
 
 func TestWriteClassAndStyleResponsiveAndPlain(t *testing.T) {
 	ctx := NewContext()
@@ -136,5 +136,40 @@ func TestWriteClassAndStyleResponsiveAndPlain(t *testing.T) {
 	ctx.BeginRender()
 	if ctx.CollectedCSS() != "" {
 		t.Errorf("expected empty CollectedCSS after BeginRender, got %q", ctx.CollectedCSS())
+	}
+}
+
+func TestHandlerPruningOnBeginRender(t *testing.T) {
+	ctx := NewContext()
+	boundVal := ""
+	ctx.RegisterBinder("input", func(v string) { boundVal = v })
+
+	// Render 1 registers 3 handlers
+	ctx.BeginRender()
+	ctx.RegisterHandler("evt_1", func(_ []any) {})
+	ctx.RegisterHandler("evt_2", func(_ []any) {})
+	ctx.RegisterHandler("evt_3", func(_ []any) {})
+	ctx.EndRender()
+
+	if ctx.HandlerCount() != 3 {
+		t.Fatalf("after render 1: HandlerCount = %d, want 3", ctx.HandlerCount())
+	}
+
+	// Render 2 registers only evt_1 -> evt_2 and evt_3 must be pruned
+	ctx.BeginRender()
+	ctx.RegisterHandler("evt_1", func(_ []any) {})
+	ctx.EndRender()
+
+	if ctx.HandlerCount() != 1 {
+		t.Fatalf("after render 2: HandlerCount = %d, want 1", ctx.HandlerCount())
+	}
+	if ctx.Dispatch("evt_2", nil) {
+		t.Errorf("expected pruned handler evt_2 to return false on Dispatch")
+	}
+	if !ctx.Dispatch("evt_1", nil) {
+		t.Errorf("expected active handler evt_1 to return true on Dispatch")
+	}
+	if !ctx.SetBind("input", "hello") || boundVal != "hello" {
+		t.Errorf("expected binder to persist across BeginRender, got boundVal=%q", boundVal)
 	}
 }

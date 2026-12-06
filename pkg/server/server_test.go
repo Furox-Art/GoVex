@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
 )
@@ -167,5 +169,154 @@ func TestWebSocketLiveEventAndJSEval(t *testing.T) {
 	patchMsg := readServerMsg()
 	if patchMsg.Type != "patch" || !strings.Contains(patchMsg.HTML, "VexMaster:2") {
 		t.Fatalf("expected patch VexMaster:2 after @js return, got %+v", patchMsg)
+	}
+}
+
+type shrinkingHandlersComp struct {
+	ctx   *goxrt.Context
+	items int
+}
+
+func (c *shrinkingHandlersComp) Render(w io.Writer) error {
+	c.ctx.RegisterHandler("shrink", func(_ []any) { c.items = 1 })
+	for i := 1; i < c.items; i++ {
+		c.ctx.RegisterHandler(fmt.Sprintf("item_%d", i), func(_ []any) {})
+	}
+	_, err := fmt.Fprintf(w, `<div>items:%d</div>`, c.items)
+	return err
+}
+
+func dialTestWS(t *testing.T, tsURL string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(tsURL, "http://"))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	keyBytes := make([]byte, 16)
+	_, _ = rand.Read(keyBytes)
+	wsKey := base64.StdEncoding.EncodeToString(keyBytes)
+	fmt.Fprintf(conn, "GET /_gox/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", wsKey)
+
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		t.Fatalf("expected 101 Switching Protocols, got %q (err=%v)", statusLine, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read header: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	return conn, br
+}
+
+func readTestWSMessage(t *testing.T, br *bufio.Reader) serverMessage {
+	t.Helper()
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(br, hdr); err != nil {
+		t.Fatalf("read ws header: %v", err)
+	}
+	n := uint64(hdr[1] & 0x7F)
+	if n == 126 {
+		ext := make([]byte, 2)
+		_, _ = io.ReadFull(br, ext)
+		n = uint64(binary.BigEndian.Uint16(ext))
+	}
+	payload := make([]byte, n)
+	if _, err := io.ReadFull(br, payload); err != nil {
+		t.Fatalf("read ws payload: %v", err)
+	}
+	var msg serverMessage
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		t.Fatalf("unmarshal server msg: %v", err)
+	}
+	return msg
+}
+
+func sendTestWSMessage(t *testing.T, conn net.Conn, msg clientMessage) {
+	t.Helper()
+	data, _ := json.Marshal(msg)
+	mask := [4]byte{1, 2, 3, 4}
+	var frame []byte
+	frame = append(frame, 0x81)
+	if len(data) < 126 {
+		frame = append(frame, 0x80|byte(len(data)))
+	} else {
+		frame = append(frame, 0x80|126, byte(len(data)>>8), byte(len(data)))
+	}
+	frame = append(frame, mask[:]...)
+	for i, b := range data {
+		frame = append(frame, b^mask[i%4])
+	}
+	if _, err := conn.Write(frame); err != nil {
+		t.Fatalf("write ws frame: %v", err)
+	}
+}
+
+func TestWebSocketConcurrentRapidEventsNoRace(t *testing.T) {
+	app := New("Test", func(ctx *goxrt.Context) goxrt.Component {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Init"}
+	})
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+
+	conn, br := dialTestWS(t, ts.URL)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	initMsg := readTestWSMessage(t, br)
+	if !strings.Contains(initMsg.HTML, "Init:1") {
+		t.Fatalf("unexpected initial HTML: %s", initMsg.HTML)
+	}
+
+	const clicks = 25
+	for i := 0; i < clicks; i++ {
+		sendTestWSMessage(t, conn, clientMessage{Type: "event", ID: "inc"})
+	}
+
+	var lastHTML string
+	for i := 0; i < clicks; i++ {
+		msg := readTestWSMessage(t, br)
+		lastHTML = msg.HTML
+		if strings.Contains(lastHTML, "Init:26") {
+			break
+		}
+	}
+	if !strings.Contains(lastHTML, "Init:26") {
+		t.Fatalf("expected final count Init:26 after %d rapid clicks, got %q", clicks, lastHTML)
+	}
+
+	// Verify shrinking dynamic handlers are pruned on re-render over WebSocket
+	var sessCtxPtr atomic.Pointer[goxrt.Context]
+	shrinkApp := New("Shrink", func(ctx *goxrt.Context) goxrt.Component {
+		sessCtxPtr.Store(ctx)
+		return &shrinkingHandlersComp{ctx: ctx, items: 5}
+	})
+	ts2 := httptest.NewServer(shrinkApp)
+	defer ts2.Close()
+
+	conn2, br2 := dialTestWS(t, ts2.URL)
+	defer conn2.Close()
+	_ = conn2.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	first := readTestWSMessage(t, br2)
+	if !strings.Contains(first.HTML, "items:5") {
+		t.Fatalf("expected items:5, got %s", first.HTML)
+	}
+	if got := sessCtxPtr.Load().HandlerCount(); got != 5 {
+		t.Fatalf("initial HandlerCount = %d, want 5", got)
+	}
+
+	sendTestWSMessage(t, conn2, clientMessage{Type: "event", ID: "shrink"})
+	second := readTestWSMessage(t, br2)
+	if !strings.Contains(second.HTML, "items:1") {
+		t.Fatalf("expected items:1, got %s", second.HTML)
+	}
+	if got := sessCtxPtr.Load().HandlerCount(); got != 1 {
+		t.Fatalf("after shrink HandlerCount = %d, want 1", got)
 	}
 }
