@@ -1,0 +1,259 @@
+mod app
+
+import "govex/styles"
+
+export component App() {
+    type Project struct {
+        Name        string
+        Category    string
+        Year        int
+        Status      string
+        Description string
+    }
+
+    state selected = 0
+
+    projects := []Project{
+        {Name: "Field Notes", Category: "Identity", Year: 2026, Status: "Live", Description: "A quiet publishing system built around observation and repetition."},
+        {Name: "Common Ground", Category: "Digital product", Year: 2025, Status: "Shipped", Description: "A collaborative workspace for independent teams."},
+        {Name: "Northbank", Category: "Commerce", Year: 2025, Status: "In review", Description: "A focused storefront for a small independent maker."},
+    } 
+
+    shipped := 0
+    for _, project := range projects {
+        if project.Status == "Live" || project.Status == "Shipped" {
+            shipped++
+        }
+    }
+
+    pageStyle := styles.Style{
+        Display: "grid",
+        AlignItems: "center",
+        MinHeight: "100vh",
+        Padding: "24px",
+        Bg: "#edf1eb",
+        Color: "#263126",
+        FontFamily: "'Trebuchet MS', sans-serif",
+        Extra: map[string]string{
+            "box-sizing": "border-box",
+            "background-image": "radial-gradient(circle at 12% 18%, rgba(246,196,115,.42), transparent 24%), radial-gradient(circle at 88% 82%, rgba(91,124,255,.18), transparent 28%)",
+        },
+        Sm: &styles.Style{Padding: "48px"},
+        Dark: &styles.Style{Bg: "#171c18", Color: "#edf2ed"},
+    }
+
+    panelStyle := styles.Style{
+        Display: "grid",
+        GridCols: "1fr",
+        Width: "100%",
+        MaxWidth: "960px",
+        Margin: "0 auto",
+        Border: "1px solid rgba(255,255,255,.72)",
+        Radius: "8px",
+        Bg: "rgba(255,255,255,.74)",
+        Shadow: "0 24px 70px rgba(48,62,48,.14)",
+        Extra: map[string]string{
+            "overflow": "hidden",
+            "backdrop-filter": "blur(18px)",
+            "animation": "dm-rise .8s cubic-bezier(.2,.8,.2,1) both",
+        },
+        Md: &styles.Style{GridCols: "1.15fr .85fr"},
+        Dark: &styles.Style{Border: "1px solid rgba(255,255,255,.12)", Bg: "rgba(31,38,32,.92)", Shadow: "0 24px 70px rgba(0,0,0,.36)"},
+    }
+
+    contentStyle := styles.Style{
+        Padding: "36px 28px",
+        Extra: map[string]string{"box-sizing": "border-box"},
+        Sm: &styles.Style{Padding: "56px"},
+    }
+
+    badgeStyle := styles.Style{
+        Display: "inline-flex",
+        AlignItems: "center",
+        Gap: "8px",
+        Width: "fit-content",
+        Padding: "7px 10px",
+        Border: "1px solid rgba(71,112,82,.18)",
+        Radius: "99px",
+        Bg: "rgba(231,238,229,.86)",
+        Color: "#4d7657",
+        FontSize: "11px",
+        FontWeight: "700",
+        Extra: map[string]string{"text-transform": "uppercase", "letter-spacing": "1.1px"},
+        Dark: &styles.Style{Border: "1px solid rgba(184,210,190,.16)", Bg: "rgba(184,210,190,.08)", Color: "#bdd4c1"},
+    }
+
+    dotStyle := styles.Style{
+        Width: "7px",
+        Height: "7px",
+        Radius: "50%",
+        Bg: "#63a873",
+        Shadow: "0 0 0 4px rgba(99,168,115,.12)",
+        Extra: map[string]string{"animation": "dm-pulse 2.2s infinite"},
+    }
+
+    titleStyle := styles.Style{
+        Margin: "22px 0 16px",
+        MaxWidth: "620px",
+        FontFamily: "Georgia, serif",
+        FontSize: "43px",
+        FontWeight: "500",
+        LineHeight: "1.02",
+        Extra: map[string]string{"animation": "dm-rise .8s .12s cubic-bezier(.2,.8,.2,1) backwards"},
+        Sm: &styles.Style{FontSize: "68px"},
+    }
+
+    copyStyle := styles.Style{
+        MaxWidth: "510px",
+        Margin: "0",
+        Color: "#667166",
+        FontSize: "15px",
+        LineHeight: "1.75",
+        Extra: map[string]string{"animation": "dm-rise .8s .24s cubic-bezier(.2,.8,.2,1) backwards"},
+        Dark: &styles.Style{Color: "#adb8ae"},
+    }
+
+    actionsStyle := styles.Style{
+        Display: "flex",
+        FlexWrap: "wrap",
+        Gap: "10px",
+        Margin: "30px 0 0",
+        Extra: map[string]string{"animation": "dm-rise .8s .36s cubic-bezier(.2,.8,.2,1) backwards"},
+    }
+
+    primaryStyle := styles.Style{
+        MinHeight: "44px",
+        Padding: "0 18px",
+        Border: "0",
+        Radius: "6px",
+        Bg: "#315a3b",
+        Color: "#ffffff",
+        Cursor: "pointer",
+        FontSize: "13px",
+        FontWeight: "700",
+        Transition: "transform .22s, box-shadow .22s, background .22s",
+        Shadow: "0 10px 24px rgba(49,90,59,.22)",
+        Hover: &styles.Style{Bg: "#3d7049", Shadow: "0 14px 30px rgba(49,90,59,.28)", Extra: map[string]string{"transform": "translateY(-2px)"}},
+        Active: &styles.Style{Extra: map[string]string{"transform": "translateY(0) scale(.98)"}},
+    }
+
+    secondaryStyle := styles.Style{
+        MinHeight: "44px",
+        Padding: "0 18px",
+        Border: "1px solid rgba(49,90,59,.18)",
+        Radius: "6px",
+        Bg: "transparent",
+        Color: "#315a3b",
+        Cursor: "pointer",
+        FontSize: "13px",
+        FontWeight: "700",
+        Transition: "background .22s, transform .22s",
+        Hover: &styles.Style{Bg: "rgba(49,90,59,.07)", Extra: map[string]string{"transform": "translateY(-2px)"}},
+        Dark: &styles.Style{Border: "1px solid rgba(207,220,210,.18)", Color: "#cdd9cf"},
+    }
+
+    visualStyle := styles.Style{
+        MinHeight: "240px",
+        Bg: "#dce5da",
+        Extra: map[string]string{
+            "position": "relative",
+            "box-sizing": "border-box",
+            "background-image": "linear-gradient(150deg, rgba(255,255,255,.78), rgba(188,205,185,.5)), url('https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=900&q=85')",
+            "background-size": "cover",
+            "background-position": "center",
+        },
+        Md: &styles.Style{MinHeight: "520px"},
+        Dark: &styles.Style{Bg: "#263129", Extra: map[string]string{
+            "background-image": "linear-gradient(150deg, rgba(18,24,20,.38), rgba(18,24,20,.78)), url('https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=900&q=85')",
+            "background-size": "cover",
+            "background-position": "center",
+        }},
+    }
+
+    metricStyle := styles.Style{
+        Width: "calc(100% - 48px)",
+        MaxWidth: "230px",
+        Padding: "18px",
+        Border: "1px solid rgba(255,255,255,.7)",
+        Radius: "8px",
+        Bg: "rgba(255,255,255,.86)",
+        Color: "#263126",
+        Shadow: "0 16px 38px rgba(47,66,49,.18)",
+        Extra: map[string]string{
+            "position": "absolute",
+            "right": "24px",
+            "bottom": "24px",
+            "box-sizing": "border-box",
+            "backdrop-filter": "blur(16px)",
+            "animation": "dm-pop .8s .5s cubic-bezier(.2,.9,.3,1.2) backwards",
+        },
+        Dark: &styles.Style{Border: "1px solid rgba(255,255,255,.12)", Bg: "rgba(24,31,26,.88)", Color: "#edf2ed"},
+    }
+
+    metricLabelStyle := styles.Style{Color: "#778277", FontSize: "10px", FontWeight: "800", Extra: map[string]string{"text-transform": "uppercase", "letter-spacing": "1px"}}
+    metricValueStyle := styles.Style{Margin: "7px 0 3px", FontFamily: "Georgia, serif", FontSize: "34px", LineHeight: "1"}
+    metricNoteStyle := styles.Style{Color: "#718075", FontSize: "11px"}
+
+    selectedProject := projects[selected]
+
+    return (
+        <main style={pageStyle}>
+            <section style={panelStyle}>
+                <div style={contentStyle}>
+                    <div style={badgeStyle}><span style={dotStyle}></span>{selectedProject.Status}</div>
+                    <h1 style={titleStyle}>{selectedProject.Name}</h1>
+                    <p style={copyStyle}>{selectedProject.Description}</p>
+
+                    <div style={actionsStyle}>
+                        @go(
+                            for index, project := range projects {
+                                buttonStyle := secondaryStyle
+                                if index == selected {
+                                    buttonStyle = primaryStyle
+                                }
+                                <button
+                                    type="button"
+                                    style={buttonStyle}
+                                    onClick={() => selected = index}
+                                >
+                                    {project.Category}
+                                </button>
+                            }
+                        )
+                    </div>
+
+                    @go(
+                        if selectedProject.Year >= 2026 {
+                            <p style={copyStyle}>Selected for 2026 · {shipped} projects active or shipped</p>
+                        } else {
+                            <p style={copyStyle}>Selected archive · {selectedProject.Year} · {shipped} projects active or shipped</p>
+                        }
+                    )
+                </div>
+
+                <div style={visualStyle} aria-label={selectedProject.Name}>
+                    <div style={metricStyle}>
+                        <div style={metricLabelStyle}>{selectedProject.Category}</div>
+                        <div style={metricValueStyle}>{selectedProject.Year}</div>
+                        <div style={metricNoteStyle}>{selectedProject.Status}</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    )
+}
+
+
+@style(
+    @keyframes dm-float { 0% { transform: translate(0,0) scale(1); } 50% { transform: translate(60px,40px) scale(1.12); } 100% { transform: translate(0,0) scale(1); } }
+    @keyframes dm-float-b { 0% { transform: translate(0,0) scale(1.05); } 50% { transform: translate(-70px,-30px) scale(.92); } 100% { transform: translate(0,0) scale(1.05); } }
+    @keyframes dm-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+    @keyframes dm-fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes dm-pop { from { opacity: 0; transform: translateY(18px) scale(.94); } to { opacity: 1; transform: none; } }
+    @keyframes dm-check { 0% { transform: scale(.4); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+    @keyframes dm-spin { to { transform: rotate(360deg); } }
+    @keyframes dm-pulse { 0% { box-shadow: 0 0 0 0 rgba(77,152,122,.55); } 70% { box-shadow: 0 0 0 8px rgba(77,152,122,0); } 100% { box-shadow: 0 0 0 0 rgba(77,152,122,0); } }
+    @keyframes dm-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    @keyframes dm-glow { 0%, 100% { box-shadow: 0 6px 18px rgba(91,124,255,.35); } 50% { box-shadow: 0 8px 28px rgba(138,92,246,.5); } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+)
