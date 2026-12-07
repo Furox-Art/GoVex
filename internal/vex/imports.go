@@ -62,18 +62,24 @@ func (c *compiler) emitImports() {
 	c.buf.WriteString(")\n\n")
 }
 
-// resolveBuiltinImport maps ergonomic `govex/*` / `gox/*` shorthand imports to the GoVex module packages.
-func resolveBuiltinImport(path string) string {
+// ResolveBuiltinImport maps ergonomic `govex/*` / `gox/*` shorthand imports to the GoVex module packages.
+// Returns the resolved module import path and true if path was a recognized shorthand alias.
+func ResolveBuiltinImport(path string) (string, bool) {
 	switch path {
 	case "govex/styles", "govex/pkg/styles", "gox/styles", "gox/pkg/styles":
-		return "github.com/newoxanamerym/GoVex/pkg/styles"
+		return "github.com/newoxanamerym/GoVex/pkg/styles", true
 	case "govex/runtime", "govex/pkg/runtime", "gox/runtime", "gox/pkg/runtime":
-		return "github.com/newoxanamerym/GoVex/pkg/runtime"
+		return "github.com/newoxanamerym/GoVex/pkg/runtime", true
 	case "govex/server", "govex/pkg/server", "gox/server", "gox/pkg/server":
-		return "github.com/newoxanamerym/GoVex/pkg/server"
+		return "github.com/newoxanamerym/GoVex/pkg/server", true
 	default:
-		return path
+		return path, false
 	}
+}
+
+func resolveBuiltinImport(path string) string {
+	resolved, _ := ResolveBuiltinImport(path)
+	return resolved
 }
 
 // validateAndResolveImports enforces Vex validation rules:
