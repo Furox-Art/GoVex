@@ -100,3 +100,57 @@ func TestResponsiveStyleCompileClass(t *testing.T) {
 		t.Errorf("ContainerBox().CSS() = %q", cb.CSS())
 	}
 }
+
+func TestKeyframesAndReducedMotion(t *testing.T) {
+	floatKF := DefineKeyframes("dm-float", map[string]Style{
+		"100%": {Extra: map[string]string{"transform": "translate(0,0)"}},
+		"50%":  {Extra: map[string]string{"transform": "translate(20px,10px)"}},
+		"0%":   {Extra: map[string]string{"transform": "translate(0,0)"}},
+	})
+	kfCSS := floatKF.CSS()
+	wantKF := "@keyframes dm-float{0%{transform:translate(0,0);}50%{transform:translate(20px,10px);}100%{transform:translate(0,0);}}\n"
+	if kfCSS != wantKF {
+		t.Fatalf("Keyframes.CSS() =\n%q\nwant:\n%q", kfCSS, wantKF)
+	}
+
+	fadeKF := DefineKeyframes("dm-fade", map[string]Style{
+		"to":   {Opacity: "1"},
+		"from": {Opacity: "0"},
+	})
+	if got := fadeKF.CSS(); got != "@keyframes dm-fade{from{opacity:0;}to{opacity:1;}}\n" {
+		t.Fatalf("fade Keyframes.CSS() = %q", got)
+	}
+
+	animated := Style{
+		Padding:       Px(16),
+		Extra:         map[string]string{"animation": "dm-float 19s ease-in-out infinite"},
+		ReducedMotion: ReducedMotionNone(),
+		Keyframes:     []Keyframes{floatKF},
+	}
+	if !animated.HasRules() {
+		t.Fatalf("expected animated Style.HasRules() = true")
+	}
+
+	cls, css := animated.CompileClass()
+	if cls == "" {
+		t.Fatalf("expected non-empty compiled class")
+	}
+	wantMedia := "@media (prefers-reduced-motion: reduce){." + cls + "{animation:none !important;transition:none !important;}}"
+	if !strings.Contains(css, wantMedia) {
+		t.Errorf("expected reduced-motion media rule in:\n%s", css)
+	}
+
+	keys, rules := animated.CompileAtRules()
+	if len(keys) != 1 || keys[0] != "@keyframes dm-float" || rules[0] != wantKF {
+		t.Fatalf("unexpected CompileAtRules(): keys=%v rules=%v", keys, rules)
+	}
+
+	// Merge preserves/overrides ReducedMotion and Keyframes
+	merged := animated.Merge(Style{
+		Keyframes: []Keyframes{fadeKF},
+	})
+	mKeys, _ := merged.CompileAtRules()
+	if len(mKeys) != 2 || mKeys[0] != "@keyframes dm-float" || mKeys[1] != "@keyframes dm-fade" {
+		t.Fatalf("Merge() lost keyframes: %v", mKeys)
+	}
+}

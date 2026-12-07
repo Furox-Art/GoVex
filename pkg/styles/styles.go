@@ -4,8 +4,88 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
+
+// Keyframes defines a named CSS @keyframes animation rule.
+// Steps maps keyframe selectors (e.g. "from", "to", "0%", "50%", "100%") to Style declarations.
+type Keyframes struct {
+	Name  string
+	Steps map[string]Style
+}
+
+// DefineKeyframes creates a named CSS @keyframes rule from step styles.
+func DefineKeyframes(name string, steps map[string]Style) Keyframes {
+	return Keyframes{Name: name, Steps: steps}
+}
+
+// CSS serializes Keyframes into a deterministic `@keyframes <name>{...}` rule.
+// Returns "" when Name is empty or no step produces declarations.
+func (k Keyframes) CSS() string {
+	name := strings.TrimSpace(k.Name)
+	if name == "" || len(k.Steps) == 0 {
+		return ""
+	}
+	selectors := make([]string, 0, len(k.Steps))
+	for sel := range k.Steps {
+		selectors = append(selectors, sel)
+	}
+	sort.Slice(selectors, func(i, j int) bool {
+		pi, oki := keyframeStepPercent(selectors[i])
+		pj, okj := keyframeStepPercent(selectors[j])
+		if oki && okj && pi != pj {
+			return pi < pj
+		}
+		if oki != okj {
+			return oki
+		}
+		return selectors[i] < selectors[j]
+	})
+
+	var body strings.Builder
+	for _, sel := range selectors {
+		decl := k.Steps[sel].CSS()
+		if decl == "" {
+			continue
+		}
+		body.WriteString(strings.TrimSpace(sel))
+		body.WriteByte('{')
+		body.WriteString(decl)
+		body.WriteByte('}')
+	}
+	if body.Len() == 0 {
+		return ""
+	}
+	return "@keyframes " + name + "{" + body.String() + "}\n"
+}
+
+func keyframeStepPercent(sel string) (float64, bool) {
+	s := strings.TrimSpace(strings.ToLower(sel))
+	switch s {
+	case "from":
+		return 0, true
+	case "to":
+		return 100, true
+	}
+	if strings.HasSuffix(s, "%") {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, "%")), 64); err == nil {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// ReducedMotionNone returns a Style override disabling animations and transitions
+// for use in Style.ReducedMotion.
+func ReducedMotionNone() *Style {
+	return &Style{
+		Extra: map[string]string{
+			"animation":  "none !important",
+			"transition": "none !important",
+		},
+	}
+}
 
 // Style provides a Flutter-inspired typed styling struct in pure Go.
 // It implements fmt.Stringer so it can be passed directly to JSX `style={myStyle}`.
@@ -53,11 +133,15 @@ type Style struct {
 	Lg *Style
 	Xl *Style
 
-	// Interactive pseudo-states and dark mode.
-	Hover  *Style
-	Focus  *Style
-	Active *Style
-	Dark   *Style
+	// Interactive pseudo-states, accessibility, and dark mode.
+	Hover         *Style
+	Focus         *Style
+	Active        *Style
+	Dark          *Style
+	ReducedMotion *Style
+
+	// Keyframes attaches named CSS @keyframes rules required by this style.
+	Keyframes []Keyframes
 
 	// Container holds native CSS container queries keyed by min-width (e.g. "480px" or "card 480px").
 	Container map[string]*Style
@@ -134,11 +218,11 @@ func (s Style) CSS() string {
 }
 
 // HasRules reports whether the style defines responsive breakpoints, pseudo-states,
-// dark-mode overrides, or container queries that require a generated CSS class.
+// dark-mode overrides, reduced-motion rules, container queries, or keyframes requiring stylesheet injection.
 func (s Style) HasRules() bool {
 	return s.Sm != nil || s.Md != nil || s.Lg != nil || s.Xl != nil ||
 		s.Hover != nil || s.Focus != nil || s.Active != nil || s.Dark != nil ||
-		len(s.Container) > 0
+		s.ReducedMotion != nil || len(s.Container) > 0 || len(s.Keyframes) > 0
 }
 
 // CompileClass compiles responsive, pseudo-state, dark-mode, and container rules into
@@ -220,6 +304,16 @@ func (s Style) CompileClass() (string, string) {
 		}
 	}
 
+	if s.ReducedMotion != nil {
+		if decl := s.ReducedMotion.CSS(); decl != "" {
+			rules.WriteString("@media (prefers-reduced-motion: reduce){.")
+			rules.WriteString(ph)
+			rules.WriteByte('{')
+			rules.WriteString(decl)
+			rules.WriteString("}}\n")
+		}
+	}
+
 	raw := rules.String()
 	if raw == "" {
 		return "", ""
@@ -227,6 +321,28 @@ func (s Style) CompileClass() (string, string) {
 	sum := sha256.Sum256([]byte(raw))
 	cls := fmt.Sprintf("gx-%x", sum[:4])
 	return cls, strings.ReplaceAll(raw, ph, cls)
+}
+
+// CompileAtRules compiles attached @keyframes rules into deduplicated (key, css) pairs.
+func (s Style) CompileAtRules() (keys []string, rules []string) {
+	if len(s.Keyframes) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(s.Keyframes))
+	for _, kf := range s.Keyframes {
+		name := strings.TrimSpace(kf.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		css := kf.CSS()
+		if css == "" {
+			continue
+		}
+		seen[name] = true
+		keys = append(keys, "@keyframes "+name)
+		rules = append(rules, css)
+	}
+	return keys, rules
 }
 
 func formatContainerQuery(key string) string {
@@ -288,6 +404,10 @@ func (s Style) Merge(override Style) Style {
 		Focus:          mergeStylePtr(s.Focus, override.Focus),
 		Active:         mergeStylePtr(s.Active, override.Active),
 		Dark:           mergeStylePtr(s.Dark, override.Dark),
+		ReducedMotion:  mergeStylePtr(s.ReducedMotion, override.ReducedMotion),
+	}
+	if len(s.Keyframes) > 0 || len(override.Keyframes) > 0 {
+		out.Keyframes = mergeKeyframes(s.Keyframes, override.Keyframes)
 	}
 	if len(s.Container) > 0 || len(override.Container) > 0 {
 		out.Container = make(map[string]*Style, len(s.Container)+len(override.Container))
@@ -324,6 +444,34 @@ func mergeStylePtr(a, b *Style) *Style {
 	}
 	cp := a.Merge(*b)
 	return &cp
+}
+
+func mergeKeyframes(base, override []Keyframes) []Keyframes {
+	merged := make([]Keyframes, 0, len(base)+len(override))
+	idxByName := make(map[string]int, len(base)+len(override))
+	add := func(kf Keyframes) {
+		var stepsCopy map[string]Style
+		if len(kf.Steps) > 0 {
+			stepsCopy = make(map[string]Style, len(kf.Steps))
+			for k, v := range kf.Steps {
+				stepsCopy[k] = v.Merge(Style{})
+			}
+		}
+		cp := Keyframes{Name: kf.Name, Steps: stepsCopy}
+		if idx, exists := idxByName[kf.Name]; exists {
+			merged[idx] = cp
+			return
+		}
+		idxByName[kf.Name] = len(merged)
+		merged = append(merged, cp)
+	}
+	for _, kf := range base {
+		add(kf)
+	}
+	for _, kf := range override {
+		add(kf)
+	}
+	return merged
 }
 
 // Responsive layout & typography helpers (100% native CSS, zero JS).
@@ -400,9 +548,9 @@ func ContainerBox(name ...string) Style {
 }
 
 // Unit helpers (Flutter EdgeInsets-inspired)
-func Px(n int) string       { return fmt.Sprintf("%dpx", n) }
-func Rem(n float64) string  { return fmt.Sprintf("%grem", n) }
-func Pct(n float64) string  { return fmt.Sprintf("%g%%", n) }
+func Px(n int) string         { return fmt.Sprintf("%dpx", n) }
+func Rem(n float64) string    { return fmt.Sprintf("%grem", n) }
+func Pct(n float64) string    { return fmt.Sprintf("%g%%", n) }
 func EdgeAll(v string) string { return v }
 func EdgeXY(vertical, horizontal string) string {
 	return vertical + " " + horizontal
@@ -413,17 +561,17 @@ func Border(widthPx int, color string) string {
 
 // Colors provides a clean default palette for quick prototyping.
 var Colors = struct {
-	White   string
-	Black   string
-	Gray50  string
-	Gray100 string
-	Gray200 string
-	Gray700 string
-	Gray900 string
-	Blue500 string
-	Blue600 string
+	White    string
+	Black    string
+	Gray50   string
+	Gray100  string
+	Gray200  string
+	Gray700  string
+	Gray900  string
+	Blue500  string
+	Blue600  string
 	Green600 string
-	Red600  string
+	Red600   string
 }{
 	White:    "#ffffff",
 	Black:    "#000000",

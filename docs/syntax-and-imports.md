@@ -152,6 +152,7 @@ Vex and the LSP emit structured diagnostics across `.gox` and `_mod.gox` files:
 | `E003` | Error | `.css` file or relative path (`./`, `../`) used inside a Go `import` statement. |
 | `E004` | Error | Invalid or missing `.css` file in `from "<alias>" use "<file>.css"`. |
 | `E005` | Error | Invalid Go syntax in top-level Go declaration (`type`, `const`, `var`, `func`). |
+| `E006` | Error | Virtual import alias (`"gox/*"`, `"govex/*"`) used inside a plain `.go` file instead of the full Go module path. |
 | `E010` | Error | Reserved GoVex package alias in `_mod.gox` (e.g. `styles`, `runtime`, `server`). |
 | `E011` | Error | Alias conflicts with a Go standard library package name in `_mod.gox`. |
 | `E012` | Error | Alias name in `_mod.gox` is not lowercase. |

@@ -28,6 +28,12 @@ type RuleStyle interface {
 	CompileClass() (className string, cssText string)
 }
 
+// AtRuleStyle is optionally implemented by styles that emit standalone deduplicated
+// CSS at-rules (such as @keyframes) keyed by rule identifier.
+type AtRuleStyle interface {
+	CompileAtRules() (keys []string, rules []string)
+}
+
 // JSBridge executes @js(...) expressions on a connected browser client.
 type JSBridge interface {
 	ExecJS(code string, vars map[string]any)
@@ -331,6 +337,12 @@ func WriteClassAndStyle(w io.Writer, ctx *Context, classVal, styleVal any) error
 	classStr := strings.TrimSpace(valueToString(classVal))
 
 	if styleVal != nil && !isNilPtr(styleVal) {
+		if ars, ok := styleVal.(AtRuleStyle); ok && ctx != nil {
+			keys, rules := ars.CompileAtRules()
+			for i := 0; i < len(keys) && i < len(rules); i++ {
+				ctx.RegisterStyle(keys[i], rules[i])
+			}
+		}
 		if rs, ok := styleVal.(RuleStyle); ok && rs.HasRules() {
 			if cls, css := rs.CompileClass(); cls != "" {
 				if ctx != nil && css != "" {

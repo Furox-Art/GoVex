@@ -35,6 +35,8 @@ When a style defines any responsive rule, interactive state, dark-mode override,
 | `Focus *Style` | `.gx-...:focus { ... }` |
 | `Active *Style` | `.gx-...:active { ... }` |
 | `Dark *Style` | `body.dark .gx-... { ... }` |
+| `ReducedMotion *Style` | `@media (prefers-reduced-motion: reduce) { .gx-... { ... } }` |
+| `Keyframes []Keyframes` | `@keyframes <name> { ... }` (deduplicated once per render pass) |
 | `Container map[string]*Style` | `@container (min-width: ...) { .gx-... { ... } }` |
 
 ### Example
@@ -77,4 +79,152 @@ layoutStyle := styles.Stack(styles.Px(16)) // column on mobile, row from md (768
 - **Composition**:
   - `base.Merge(override Style) Style` — copy-with composition that recursively merges sub-styles (`Sm`, `Md`, `Lg`, `Xl`, `Hover`, `Focus`, `Active`, `Dark`, `Container`, and `Extra`).
 - **Palette**: `styles.Colors` (`White`, `Black`, `Gray50`–`Gray900`, `Blue500`, `Blue600`, `Green600`, `Red600`).
+- **Animations & accessibility**:
+  - `DefineKeyframes(name string, steps map[string]Style) Keyframes`: defines a named `@keyframes` rule whose step selectors (`"from"`, `"to"`, `"0%"`, `"50%"`, `"100%"`) are sorted deterministically.
+  - `ReducedMotionNone() *Style`: returns `&Style{Extra: map[string]string{"animation": "none !important", "transition": "none !important"}}` for `Style.ReducedMotion`.
 - **Escape hatch**: `Extra map[string]string` accepts any standard CSS property name/value pair not covered by a typed field.
+
+---
+
+## Animations (`@keyframes`) and Reduced Motion
+
+Attach `Keyframes` and `ReducedMotion` directly to any `styles.Style` so animation definitions live alongside your Go styles (no `@style(...)` block needed in `.gox` files). `pkg/runtime` deduplicates each `@keyframes` rule by name per render pass:
+
+```go
+var RiseKeyframes = styles.DefineKeyframes("dm-rise", map[string]styles.Style{
+    "from": {Opacity: "0", Extra: map[string]string{"transform": "translateY(12px)"}},
+    "to":   {Opacity: "1", Extra: map[string]string{"transform": "none"}},
+})
+
+var AnimatedCard = styles.Style{
+    Padding:       styles.Px(20),
+    Extra:         map[string]string{"animation": "dm-rise .4s ease both"},
+    Keyframes:     []styles.Keyframes{RiseKeyframes},
+    ReducedMotion: styles.ReducedMotionNone(),
+}
+```
+
+---
+
+## Sharing Styles Across `.gox` Components via a Go Package
+
+You can centralize reusable `styles.Style` values, `Keyframes`, and helper functions in a plain Go package and import them from multiple `.gox` components.
+
+### 1. Project layout and root `go.mod`
+
+```text
+myapp/
+├── go.mod
+├── _mod.gox
+└── core/
+    ├── App.gox
+    ├── components/
+    │   └── Card.gox
+    └── theme/
+        └── theme.go
+```
+
+`go.mod` at the project root declares your module path and minimum Go version (Go 1.22+):
+
+```go
+module myapp
+
+go 1.22
+```
+
+> **Important:** The `"govex/styles"` and `"gox/styles"` shorthands only work inside `.gox` files (Vex rewrites them during transpilation). Plain `.go` files must use the real Go module path `"github.com/newoxanamerym/GoVex/pkg/styles"`. If your package itself is named `package styles`, alias the import as `goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"`.
+
+### 2. Shared Go styles package (`core/theme/theme.go`)
+
+```go
+package theme
+
+import (
+    goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"
+)
+
+var FadeIn = goxstyles.DefineKeyframes("fade-in", map[string]goxstyles.Style{
+    "from": {Opacity: "0"},
+    "to":   {Opacity: "1"},
+})
+
+var Surface = goxstyles.Style{
+    Padding:       goxstyles.Px(20),
+    Radius:        goxstyles.Px(10),
+    Bg:            goxstyles.Colors.White,
+    Border:        goxstyles.Border(1, goxstyles.Colors.Gray200),
+    Extra:         map[string]string{"animation": "fade-in .3s ease both"},
+    Keyframes:     []goxstyles.Keyframes{FadeIn},
+    ReducedMotion: goxstyles.ReducedMotionNone(),
+    Dark:          &goxstyles.Style{Bg: goxstyles.Colors.Gray900, Color: goxstyles.Colors.White},
+}
+
+func Badge(bg string) goxstyles.Style {
+    return goxstyles.Style{
+        Padding: goxstyles.EdgeXY(goxstyles.Px(4), goxstyles.Px(10)),
+        Radius:  "99px",
+        Bg:      bg,
+        Color:   goxstyles.Colors.White,
+    }
+}
+```
+
+### 3. Importing from multiple `.gox` components
+
+`_mod.gox`:
+
+```text
+map {
+    root -> "./core/App.gox"
+    ui   -> "./core/components/"
+}
+```
+
+`core/components/Card.gox`:
+
+```go
+mod ui
+
+import "myapp/core/theme"
+
+export component Card(title string) {
+    return (
+        <article style={theme.Surface}>
+            <h2>{title}</h2>
+            <span style={theme.Badge(theme.Surface.Bg)}>Live</span>
+        </article>
+    )
+}
+```
+
+`core/App.gox`:
+
+```go
+mod app
+
+from "ui" use { Card }
+import "myapp/core/theme"
+
+export component App() {
+    return (
+        <main style={theme.Surface}>
+            <Card title="Shared styles" />
+        </main>
+    )
+}
+```
+
+### 4. How GoVex resolves the SDK (no manual `replace` or `go mod tidy`)
+
+When `govex build` or `govex dev` runs on a project whose `.go` packages import `github.com/newoxanamerym/GoVex/pkg/...`:
+
+1. GoVex extracts its embedded SDK into `.gox/_sdk/` (with `go 1.22` in `.gox/_sdk/go.mod`) and generates `.gox/go.mod` pointing both to `./_sdk` and to your root project module.
+2. GoVex writes a managed root `go.work` linking `.` and `./.gox/_sdk` (unless you already maintain a custom `go.work`). That lets `go vet`, `go test`, and `gopls` in your editor resolve `github.com/newoxanamerym/GoVex/pkg/styles` offline with zero manual `replace` directives and without running `go mod tidy` inside `.gox/`.
+
+### 5. Verify the project
+
+```bash
+govex build . -o dist/myapp
+go vet ./...
+go test ./...
+```
