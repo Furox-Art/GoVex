@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/newoxanamerym/GoVex/internal/cli"
 	"github.com/newoxanamerym/GoVex/internal/lsp"
@@ -162,12 +163,13 @@ func runBuild(dir, outBin string) error {
 }
 
 func runCompile(filePath, outDir string, toStdout bool) error {
+	opts := buildCompileOptions(filePath)
 	if toStdout {
 		data, err := os.ReadFile(filePath)
 		if err != nil {
 			return err
 		}
-		out, err := vex.CompileSource(string(data), vex.DefaultOptions())
+		out, err := vex.CompileSource(string(data), opts)
 		if err != nil {
 			return err
 		}
@@ -175,12 +177,49 @@ func runCompile(filePath, outDir string, toStdout bool) error {
 		return nil
 	}
 
-	target, err := vex.CompileFile(filePath, outDir, vex.DefaultOptions())
+	target, err := vex.CompileFile(filePath, outDir, opts)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Vex compiled %s -> %s\n", filePath, target)
 	return nil
+}
+
+func buildCompileOptions(filePath string) vex.Options {
+	absFile, err := filepath.Abs(filePath)
+	if err != nil {
+		absFile = filePath
+	}
+	opts := vex.DefaultOptions()
+	opts.SourceFile = absFile
+	opts.SourceDir = filepath.Dir(absFile)
+
+	if mf := findModFile(opts.SourceDir); mf != nil {
+		opts.ModFile = mf
+		opts.ProjectDir = mf.RootDir
+		opts.UserModule = parseRootModuleName(filepath.Join(mf.RootDir, "go.mod"))
+		opts.GenModule = "__gox_internal__"
+		if opts.UserModule != "" {
+			if _, err := os.Stat(filepath.Join(mf.RootDir, "main.go")); err == nil {
+				opts.GenModule = opts.UserModule
+			}
+		}
+	}
+	return opts
+}
+
+func parseRootModuleName(goModPath string) string {
+	data, err := os.ReadFile(goModPath)
+	if err != nil {
+		return ""
+	}
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		}
+	}
+	return ""
 }
 
 func runParse(filePath string, asJSON bool) error {
