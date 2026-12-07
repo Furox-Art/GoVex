@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -325,5 +326,132 @@ func TestEnsureGoModVersion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestValidateGoFilesRejectsVirtualAlias(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module demo\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stylesDir := filepath.Join(dir, "core", "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "app.go"), []byte(`package styles
+
+import "gox/styles"
+
+var Page = styles.Style{MinHeight: "100vh"}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+
+export component App() { return <div>ok</div> }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Build(filepath.Join(dir, "dist", "app"), false)
+	if err == nil {
+		t.Fatalf("expected E006 error for virtual import in .go file")
+	}
+	msg := err.Error()
+	for _, want := range []string{"E006", "github.com/newoxanamerym/GoVex/pkg/styles", "goxstyles"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("expected %q in error:\n%s", want, msg)
+		}
+	}
+}
+
+func TestGoPackageImportingStylesWorksWithGoTooling(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module demo\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stylesDir := filepath.Join(dir, "core", "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "app.go"), []byte(`package styles
+
+import goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"
+
+var Page = goxstyles.Style{
+	MinHeight: "100vh",
+	Padding:   goxstyles.Px(16),
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "app_test.go"), []byte(`package styles
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPageStyle(t *testing.T) {
+	if !strings.Contains(Page.CSS(), "padding:16px;") {
+		t.Fatalf("unexpected CSS: %s", Page.CSS())
+	}
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+
+import "demo/core/styles"
+
+export component App() {
+	return <main style={styles.Page}>Hello</main>
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.ForceEmbeddedSDK = true
+	outBin := filepath.Join(dir, "dist", "app")
+	if _, err := b.Build(outBin, false); err != nil {
+		t.Fatalf("govex build failed: %v", err)
+	}
+
+	goWork, err := os.ReadFile(filepath.Join(dir, "go.work"))
+	if err != nil {
+		t.Fatalf("expected managed go.work to be created: %v", err)
+	}
+	if !strings.Contains(string(goWork), "./.gox/_sdk") {
+		t.Fatalf("expected go.work to reference ./.gox/_sdk, got:\n%s", string(goWork))
+	}
+
+	// Standard Go tooling (go vet & go test) must succeed cleanly from project root
+	for _, args := range [][]string{{"vet", "./..."}, {"test", "./..."}} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %v failed from project root: %v\n%s", args, err, string(out))
+		}
+	}
+
+	// Verify user-authored go.work is preserved untouched
+	customWork := "go 1.22\n\nuse .\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.work"), []byte(customWork), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.EnsureGoMod(); err != nil {
+		t.Fatal(err)
+	}
+	gotWork, _ := os.ReadFile(filepath.Join(dir, "go.work"))
+	if string(gotWork) != customWork {
+		t.Errorf("expected custom go.work preserved untouched, got:\n%s", string(gotWork))
 	}
 }
