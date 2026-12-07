@@ -173,3 +173,68 @@ func TestHandlerPruningOnBeginRender(t *testing.T) {
 		t.Errorf("expected binder to persist across BeginRender, got boundVal=%q", boundVal)
 	}
 }
+
+type mockAtRuleStyle struct {
+	mockRuleStyle
+	keys  []string
+	rules []string
+}
+
+func (m mockAtRuleStyle) CompileAtRules() ([]string, []string) {
+	return m.keys, m.rules
+}
+
+func TestWriteClassAndStyleKeyframesDeduplication(t *testing.T) {
+	ctx := NewContext()
+	ctx.BeginRender()
+
+	kfRule := "@keyframes dm-rise{from{opacity:0;}to{opacity:1;}}\n"
+	s1 := mockAtRuleStyle{
+		mockRuleStyle: mockRuleStyle{
+			hasRules: true,
+			cls:      "gx-11111111",
+			css:      ".gx-11111111{animation:dm-rise .4s both;}\n",
+		},
+		keys:  []string{"@keyframes dm-rise"},
+		rules: []string{kfRule},
+	}
+	s2 := mockAtRuleStyle{
+		mockRuleStyle: mockRuleStyle{
+			hasRules: true,
+			cls:      "gx-22222222",
+			css:      ".gx-22222222{animation:dm-rise .8s both;}\n",
+		},
+		keys:  []string{"@keyframes dm-rise"},
+		rules: []string{kfRule},
+	}
+
+	var b1, b2 bytes.Buffer
+	if err := WriteClassAndStyle(&b1, ctx, "", s1); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteClassAndStyle(&b2, ctx, "", s2); err != nil {
+		t.Fatal(err)
+	}
+
+	collected := ctx.CollectedCSS()
+	if got := strings.Count(collected, "@keyframes dm-rise"); got != 1 {
+		t.Fatalf("expected @keyframes dm-rise emitted exactly once, got %d in:\n%s", got, collected)
+	}
+
+	// Keyframes-only style with no class rules must inject @keyframes without empty class attr
+	var b3 bytes.Buffer
+	s3 := mockAtRuleStyle{
+		mockRuleStyle: mockRuleStyle{hasRules: true, inline: "color:red;"},
+		keys:          []string{"@keyframes dm-pop"},
+		rules:         []string{"@keyframes dm-pop{from{opacity:0;}to{opacity:1;}}\n"},
+	}
+	if err := WriteClassAndStyle(&b3, ctx, "", s3); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b3.String(), "class=") {
+		t.Errorf("unexpected empty class attr: %s", b3.String())
+	}
+	if !strings.Contains(ctx.CollectedCSS(), "@keyframes dm-pop") {
+		t.Errorf("expected @keyframes dm-pop in CollectedCSS")
+	}
+}
