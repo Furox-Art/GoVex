@@ -721,3 +721,148 @@ export component App() {
 		t.Fatalf("expected 0 warnings for derived, got: %+v", cleanWarnings)
 	}
 }
+
+func TestCompileAppManifestSubRouterAndDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "core", "pages"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "core", "layouts"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "core", "admin"), 0o755)
+
+	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map {
+	root    -> "./_app.gox"
+	layouts -> "./core/layouts/"
+	pages   -> "./core/pages/"
+	admin   -> "./core/admin/"
+}`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "core", "layouts", "Main.gox"), []byte(`mod layouts
+import "govex/router"
+export component Main() {
+	return (
+		<div>
+			<router.Link to="/about" activeClass="cur">About</router.Link>
+			<router.Outlet />
+		</div>
+	)
+}`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "core", "pages", "Pages.gox"), []byte(`mod pages
+import "govex/router"
+export component Home() { return <h1>Home</h1> }
+export component User(nav *router.Nav, id int) {
+	nav.SetTitle("User")
+	return <h1>User {id}</h1>
+}
+export component NotFound() { return <h1>404</h1> }
+`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "core", "admin", "router.gox"), []byte(`mod __route__
+from "pages" use { Home }
+export routes AdminRoutes {
+	"/" -> Home
+}`), 0o644)
+
+	appPath := filepath.Join(dir, "_app.gox")
+	_ = os.WriteFile(appPath, []byte(`mod __app__
+from "layouts" use { Main }
+from "pages"   use { Home, User, NotFound }
+from "admin"   use { AdminRoutes }
+
+app {
+	lang          = "en"
+	title         = "Studio"
+	titleTemplate = "%s | Studio"
+	src           = "./core"
+	static        = "./public"
+	head (
+		<link rel="icon" href="/favicon.svg" />
+	)
+}
+
+routes {
+	layout Main
+	"/"           -> Home
+	"/users/{id}" -> User
+	"/admin"      -> AdminRoutes
+	"/home"       => "/"
+	_             -> NotFound
+}
+`), 0o644)
+
+	mf, err := modfile.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(dir, ".gox", "gen")
+	baseOpts := DefaultOptions()
+	baseOpts.ModFile = mf
+	baseOpts.GenModule = "__gox_internal__"
+	baseOpts.ProjectDir = dir
+
+	// 1. Layout compiles with single router import and router.NewLink / router.NewOutlet
+	layoutOut, err := CompileFile(filepath.Join(dir, "core", "layouts", "Main.gox"), outDir, baseOpts)
+	if err != nil {
+		t.Fatalf("compile Main.gox failed: %v", err)
+	}
+	layoutCodeBytes, _ := os.ReadFile(layoutOut)
+	layoutCode := string(layoutCodeBytes)
+	if !strings.Contains(layoutCode, "router.NewLink(") || !strings.Contains(layoutCode, "router.NewOutlet(ctx)") {
+		t.Fatalf("expected router.NewLink and router.NewOutlet in layout code:\n%s", layoutCode)
+	}
+
+	// 2. Modular sub-router `mod __route__` gets package name `admin` from _mod.gox alias
+	subOut, err := CompileFile(filepath.Join(dir, "core", "admin", "router.gox"), outDir, baseOpts)
+	if err != nil {
+		t.Fatalf("compile admin/router.gox failed: %v", err)
+	}
+	subCodeBytes, _ := os.ReadFile(subOut)
+	subCode := string(subCodeBytes)
+	if !strings.HasPrefix(subCode, "// Code generated") || !strings.Contains(subCode, "package admin") || !strings.Contains(subCode, "func AdminRoutes()") {
+		t.Fatalf("expected package admin + func AdminRoutes() in sub-router:\n%s", subCode)
+	}
+
+	// 3. Root _app.gox compiles AppConfig + BuildRouter with int param strconv conversion and Mount
+	appOut, err := CompileFile(appPath, outDir, baseOpts)
+	if err != nil {
+		t.Fatalf("compile _app.gox failed: %v", err)
+	}
+	appCodeBytes, _ := os.ReadFile(appOut)
+	appCode := string(appCodeBytes)
+	for _, want := range []string{
+		`func AppConfig() AppDocConfig`,
+		`HeadHTML:      "<link rel=\"icon\" href=\"/favicon.svg\" />"`,
+		`func BuildRouter() *goxrouter.Tree`,
+		`strconv.Atoi(params["id"])`,
+		`pages.NewUser(ctx, nav, __p_id)`,
+		`tree.Mount("/admin", admin.AdminRoutes()`,
+		`tree.Redirect("/home", "/")`,
+	} {
+		if !strings.Contains(appCode, want) {
+			t.Fatalf("missing %q in compiled _app.gox:\n%s", want, appCode)
+		}
+	}
+
+	// 4. E040: component requires param missing from route pattern
+	badParamApp := `mod __app__
+from "pages" use { User }
+routes {
+	"/profile" -> User
+}`
+	opts := baseOpts
+	opts.SourceFile = appPath
+	opts.SourceDir = dir
+	if _, err := CompileSource(badParamApp, opts); err == nil || !strings.Contains(err.Error(), "E040") {
+		t.Fatalf("expected E040 for missing route param, got: %v", err)
+	}
+
+	// 5. E042: conflicting routes in same block
+	conflictApp := `mod __app__
+from "pages" use { Home }
+routes {
+	"/items/{id}"   -> Home
+	"/items/{slug}" -> Home
+}`
+	if _, err := CompileSource(conflictApp, opts); err == nil || !strings.Contains(err.Error(), "E042") {
+		t.Fatalf("expected E042 for conflicting route params, got: %v", err)
+	}
+}

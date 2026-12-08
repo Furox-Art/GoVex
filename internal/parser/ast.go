@@ -7,7 +7,51 @@ type File struct {
 	GoImports  []GoImport
 	GoDecls    []GoDecl
 	Styles     []StyleBlock
+	App        *AppConfig
+	Routes     []*RouteBlock
 	Components []*Component
+}
+
+// AppConfig represents `app { lang, title, titleTemplate, src, static, head (...) }` in `_app.gox`.
+type AppConfig struct {
+	Lang          string
+	Title         string
+	TitleTemplate string
+	Src           string
+	Static        string
+	Head          []*ElementNode
+	Line          int
+}
+
+// RouteBlock represents `routes { ... }` in `_app.gox` or `export routes Name { ... }` in `mod __route__`.
+type RouteBlock struct {
+	Exported bool
+	Name     string
+	Layouts  []string
+	Guards   []string
+	Entries  []RouteEntry
+	Line     int
+}
+
+// RouteEntryKind identifies the entry type inside a `routes` block or prefix group.
+type RouteEntryKind int
+
+const (
+	RouteTarget RouteEntryKind = iota
+	RouteGroup
+	RouteRedirect
+	RouteFallback
+)
+
+// RouteEntry represents a single route mapping, prefix group, redirect, or `_` fallback.
+type RouteEntry struct {
+	Kind     RouteEntryKind
+	Pattern  string
+	Target   string // Component name, sub-router name, or redirect URL
+	Layouts  []string
+	Guards   []string
+	Children []RouteEntry
+	Line     int
 }
 
 // GoDecl represents a top-level reusable Go declaration (type, const, var, func)

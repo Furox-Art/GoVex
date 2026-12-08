@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/newoxanamerym/GoVex/internal/modfile"
+	"github.com/newoxanamerym/GoVex/internal/parser"
+	"github.com/newoxanamerym/GoVex/internal/vex"
 )
 
 func (s *Server) complete(uri string, line, char int) []completionItem {
@@ -112,6 +116,45 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 		}
 	}
 
+	// 3b. Inside `app { ... }` manifest block
+	if inApp, inHead := appBlockContext(lines, line, curLine); inApp && !inHead {
+		return []completionItem{
+			{Label: "lang", Kind: 10, Detail: "HTML document lang attribute", InsertText: `lang = "${1:en}"`, InsertTextFormat: 2},
+			{Label: "title", Kind: 10, Detail: "Default document <title>", InsertText: `title = "${1:GoVex App}"`, InsertTextFormat: 2},
+			{Label: "titleTemplate", Kind: 10, Detail: "Title format template (e.g. \"%s | Studio\")", InsertText: `titleTemplate = "%s | ${1:Studio}"`, InsertTextFormat: 2},
+			{Label: "src", Kind: 10, Detail: "Source folder for .gox files", InsertText: `src = "${1:./core}"`, InsertTextFormat: 2},
+			{Label: "static", Kind: 10, Detail: "Static assets directory (embedded on build)", InsertText: `static = "${1:./public}"`, InsertTextFormat: 2},
+			{Label: "head (...)", Kind: 15, Detail: "Custom HTML <head> elements", InsertText: "head (\n\t$0\n)", InsertTextFormat: 2},
+		}
+	}
+
+	// 3c. Inside `routes { ... }` / `export routes ... { ... }` block
+	if isInsideRoutesBlock(lines, line) {
+		if !isMemberAccessPrefix(curLine) {
+			if isRouteTargetPosition(trimmed) {
+				if targets := importedSymbolsCompletion(text); len(targets) > 0 {
+					return targets
+				}
+			}
+			// If user typed `guard pkg.`, fall through to gopls so Go package functions complete cleanly
+			if !strings.HasPrefix(trimmed, "guard ") || !strings.Contains(trimmed, ".") {
+				return []completionItem{
+					{Label: "layout", Kind: 14, Detail: "Wrap routes in a persistent layout component", InsertText: "layout ${1:Main}", InsertTextFormat: 2},
+					{Label: "guard", Kind: 14, Detail: "Attach a Go route guard function", InsertText: "guard ${1:auth.Require}", InsertTextFormat: 2},
+					{Label: "route mapping", Kind: 15, Detail: "Map path pattern to component or sub-router", InsertText: "\"${1:/path}\" -> ${0:Target}", InsertTextFormat: 2},
+					{Label: "route group", Kind: 15, Detail: "Nested radix-tree prefix group", InsertText: "\"${1:/prefix}\" {\n\t\"/\" -> ${0:Index}\n}", InsertTextFormat: 2},
+					{Label: "redirect", Kind: 15, Detail: "Redirect one route to another path", InsertText: "\"${1:/old}\" => \"${0:/}\"", InsertTextFormat: 2},
+					{Label: "fallback (_)", Kind: 15, Detail: "404 fallback component", InsertText: "_ -> ${0:NotFound}", InsertTextFormat: 2},
+				}
+			}
+		}
+	}
+
+	// 3d. JSX component tags & govex/router attributes (`<router.Outlet />`, `<router.Link ...>`, `<Navbar />`)
+	if items, handled := completeJSXTag(text, lines, line, char, mf); handled {
+		return items
+	}
+
 	// 4. Query `gopls` on the line-preserving shadow `.go` file
 	var items []completionItem
 	if client, shadowURI, doc := s.syncShadow(uri, text); client != nil {
@@ -132,6 +175,7 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 	// 5. Merge GoX-specific snippets & shortcuts
 	items = append(items,
 		completionItem{Label: "export component", Kind: 15, Detail: "Define an exported GoX component", InsertText: "export component ${1:Name}($2) {\n\treturn (\n\t\t<div>$0</div>\n\t)\n}", InsertTextFormat: 2},
+		completionItem{Label: "export routes", Kind: 15, Detail: "Define an exported modular sub-router", InsertText: "export routes ${1:Routes} {\n\t\"/\" -> $0\n}", InsertTextFormat: 2},
 		completionItem{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
 		completionItem{Label: "derived", Kind: 15, Detail: "Declare render-recomputed derived value", InsertText: "derived ${1:name} = ${0:expr}", InsertTextFormat: 2},
 		completionItem{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
@@ -148,14 +192,370 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 		})
 	}
 	if isInsideGoImportBlock(lines, line, curLine) {
-		items = append(items, completionItem{
-			Label:      "govex/styles",
-			Kind:       9,
-			Detail:     "Flutter-inspired typed Go styling package",
-			InsertText: `"govex/styles"`,
-		})
+		items = append(items,
+			completionItem{
+				Label:      "govex/styles",
+				Kind:       9,
+				Detail:     "Flutter-inspired typed Go styling package",
+				InsertText: `"govex/styles"`,
+			},
+			completionItem{
+				Label:      "govex/router",
+				Kind:       9,
+				Detail:     "GoVex stdlib radix-tree router, Nav, Link & Outlet",
+				InsertText: `"govex/router"`,
+			},
+		)
 	}
 	return items
+}
+
+func appBlockContext(lines []string, targetLine int, curLine string) (inApp bool, inHead bool) {
+	braceDepth := 0
+	headParenDepth := 0
+	for i := 0; i <= targetLine && i < len(lines); i++ {
+		l := lines[i]
+		if i == targetLine {
+			l = curLine
+		}
+		trimmed := strings.TrimSpace(l)
+		if !inApp {
+			if reAppBlockStart.MatchString(trimmed) {
+				inApp = true
+				braceDepth = countBraceDelta(l)
+				if braceDepth <= 0 {
+					inApp = false
+				}
+			}
+			continue
+		}
+		if inHead {
+			headParenDepth += countParenDelta(l)
+			if headParenDepth <= 0 {
+				inHead = false
+				headParenDepth = 0
+			}
+		} else if strings.HasPrefix(trimmed, "head") && strings.Contains(trimmed, "(") {
+			headParenDepth = countParenDelta(l)
+			if headParenDepth > 0 {
+				inHead = true
+			}
+		}
+		if i < targetLine {
+			braceDepth += countBraceDelta(l)
+			if braceDepth <= 0 {
+				inApp = false
+				inHead = false
+				braceDepth = 0
+				headParenDepth = 0
+			}
+		}
+	}
+	return inApp, inHead
+}
+
+func isInsideRoutesBlock(lines []string, targetLine int) bool {
+	inRoutes := false
+	depth := 0
+	for i := 0; i <= targetLine && i < len(lines); i++ {
+		l := lines[i]
+		if !inRoutes {
+			if reRoutesStart.MatchString(strings.TrimSpace(l)) {
+				inRoutes = true
+				depth = countBraceDelta(l)
+				if depth <= 0 && i < targetLine {
+					inRoutes = false
+				}
+			}
+			continue
+		}
+		if i < targetLine {
+			depth += countBraceDelta(l)
+			if depth <= 0 {
+				inRoutes = false
+				depth = 0
+			}
+		}
+	}
+	return inRoutes
+}
+
+func isRouteTargetPosition(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "layout ") || trimmed == "layout" {
+		return true
+	}
+	if idx := strings.LastIndex(trimmed, "->"); idx != -1 {
+		return !strings.Contains(trimmed[idx+2:], `"`)
+	}
+	return false
+}
+
+func importedSymbolsCompletion(text string) []completionItem {
+	f, err := parser.Parse(text)
+	if err != nil {
+		// Fall back to line scan if user is mid-typing inside routes { ... }
+		return scanFromUseSymbols(text)
+	}
+	var items []completionItem
+	seen := make(map[string]bool)
+	for _, imp := range f.GoxImports {
+		if imp.IsCSS {
+			continue
+		}
+		for _, it := range imp.Items {
+			name := it.Name
+			if it.Alias != "" {
+				name = it.Alias
+			}
+			if !seen[name] {
+				seen[name] = true
+				items = append(items, completionItem{
+					Label:  name,
+					Kind:   7,
+					Detail: fmt.Sprintf("imported from %q", imp.From),
+				})
+			}
+		}
+	}
+	for _, c := range f.Components {
+		if !seen[c.Name] {
+			seen[c.Name] = true
+			items = append(items, completionItem{Label: c.Name, Kind: 7, Detail: "local component"})
+		}
+	}
+	for _, r := range f.Routes {
+		if r.Name != "" && !seen[r.Name] {
+			seen[r.Name] = true
+			items = append(items, completionItem{Label: r.Name, Kind: 9, Detail: "local routes"})
+		}
+	}
+	return items
+}
+
+func scanFromUseSymbols(text string) []completionItem {
+	var items []completionItem
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "from ") {
+			continue
+		}
+		open := strings.IndexByte(trimmed, '{')
+		closeIdx := strings.IndexByte(trimmed, '}')
+		if open == -1 || closeIdx <= open {
+			continue
+		}
+		for _, part := range strings.Split(trimmed[open+1:closeIdx], ",") {
+			fields := strings.Fields(part)
+			if len(fields) == 0 {
+				continue
+			}
+			name := fields[0]
+			if len(fields) >= 3 && fields[1] == "as" {
+				name = fields[2]
+			}
+			if name != "" && !seen[name] {
+				seen[name] = true
+				items = append(items, completionItem{Label: name, Kind: 7, Detail: "imported GoX symbol"})
+			}
+		}
+	}
+	return items
+}
+
+func detectRouterImportAlias(text string) string {
+	if f, err := parser.Parse(text); err == nil {
+		for _, imp := range f.GoImports {
+			if resolved, ok := vex.ResolveBuiltinImport(imp.Path); ok && resolved == vex.RouterImportPath {
+				if imp.Alias != "" {
+					return imp.Alias
+				}
+				return "router"
+			}
+			if imp.Path == vex.RouterImportPath {
+				if imp.Alias != "" {
+					return imp.Alias
+				}
+				return "router"
+			}
+		}
+		return ""
+	}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		for _, target := range []string{`"govex/router"`, `"govex/pkg/router"`, `"gox/router"`, `"gox/pkg/router"`, `"` + vex.RouterImportPath + `"`} {
+			if strings.Contains(trimmed, target) {
+				before, _, _ := strings.Cut(trimmed, target)
+				fields := strings.Fields(before)
+				if len(fields) == 2 && fields[0] == "import" {
+					return fields[1]
+				}
+				if len(fields) == 1 && fields[0] != "import" {
+					return fields[0]
+				}
+				return "router"
+			}
+		}
+	}
+	return ""
+}
+
+func completeJSXTag(text string, lines []string, line, char int, mf *modfile.ModFile) ([]completionItem, bool) {
+	if line < 0 || line >= len(lines) {
+		return nil, false
+	}
+	fullLine := lines[line]
+	if char < 0 || char > len(fullLine) {
+		char = len(fullLine)
+	}
+	curLine := fullLine[:char]
+	restLine := fullLine[char:]
+
+	lastLt := strings.LastIndexByte(curLine, '<')
+	lastGt := strings.LastIndexByte(curLine, '>')
+	if lastLt == -1 || lastLt < lastGt {
+		return nil, false
+	}
+	tagSlice := curLine[lastLt+1:]
+	if strings.HasPrefix(tagSlice, "/") {
+		return nil, false
+	}
+
+	routerAlias := detectRouterImportAlias(text)
+
+	// 1. Inside tag name (`<router.`, `<router.Out`, `<Navbar`, `<ui.`)
+	if !strings.ContainsAny(tagSlice, " \t") {
+		if dotIdx := strings.IndexByte(tagSlice, '.'); dotIdx != -1 {
+			ns := tagSlice[:dotIdx]
+			if routerAlias != "" && ns == routerAlias {
+				hasClose := strings.Contains(restLine, "/>") || strings.Contains(restLine, ">")
+				linkInsert := `Link to="${1:/}">$0</` + ns + `.Link>`
+				outletInsert := `Outlet />`
+				fmtKind := 2
+				if hasClose {
+					linkInsert = "Link"
+					outletInsert = "Outlet"
+					fmtKind = 1
+				}
+				return []completionItem{
+					{
+						Label:            "Link",
+						Kind:             7,
+						Detail:           "pkg/router.NewLink — SPA navigation link",
+						Documentation:    "Props: `to`, `class`, `activeClass`, `style`, `activeStyle`, `replace`, `target`",
+						InsertText:       linkInsert,
+						InsertTextFormat: fmtKind,
+					},
+					{
+						Label:            "Outlet",
+						Kind:             7,
+						Detail:           "pkg/router.NewOutlet — Render matched child route or sub-layout",
+						Documentation:    "Renders the next nested sub-layout or active route component.",
+						InsertText:       outletInsert,
+						InsertTextFormat: fmtKind,
+					},
+				}, true
+			}
+			if mf != nil {
+				for _, imp := range scanNamespaceImports(text) {
+					if imp.localAlias == ns {
+						if targetDir, err := mf.Resolve(imp.from); err == nil {
+							return exportedComponentsInDir(targetDir), true
+						}
+					}
+				}
+			}
+			return nil, false
+		}
+
+		// Right after `<` -> suggest imported GoX components + `<router.Link>` / `<router.Outlet />`
+		var items []completionItem
+		for _, it := range importedSymbolsCompletion(text) {
+			if it.Kind == 7 {
+				items = append(items, it)
+			}
+		}
+		if routerAlias != "" {
+			hasClose := strings.Contains(restLine, "/>") || strings.Contains(restLine, ">")
+			linkInsert := routerAlias + `.Link to="${1:/}">$0</` + routerAlias + `.Link>`
+			outletInsert := routerAlias + `.Outlet />`
+			fmtKind := 2
+			if hasClose {
+				linkInsert = routerAlias + `.Link`
+				outletInsert = routerAlias + `.Outlet`
+				fmtKind = 1
+			}
+			items = append(items,
+				completionItem{
+					Label:            routerAlias + ".Link",
+					Kind:             7,
+					Detail:           "pkg/router.NewLink — SPA navigation link",
+					InsertText:       linkInsert,
+					InsertTextFormat: fmtKind,
+				},
+				completionItem{
+					Label:            routerAlias + ".Outlet",
+					Kind:             7,
+					Detail:           "pkg/router.NewOutlet — Render nested layout/page outlet",
+					InsertText:       outletInsert,
+					InsertTextFormat: fmtKind,
+				},
+			)
+		}
+		if len(items) > 0 {
+			return items, true
+		}
+		return nil, false
+	}
+
+	// 2. Attribute completions inside `<router.Link ...>`
+	fields := strings.Fields(tagSlice)
+	if len(fields) > 0 && routerAlias != "" && fields[0] == routerAlias+".Link" {
+		return []completionItem{
+			{Label: "to", Kind: 10, Detail: "Target route path (e.g. \"/projects\")", InsertText: `to="${1:/}"`, InsertTextFormat: 2},
+			{Label: "activeStyle", Kind: 10, Detail: "styles.Style applied when route is active", InsertText: `activeStyle={$0}`, InsertTextFormat: 2},
+			{Label: "style", Kind: 10, Detail: "Default styles.Style or inline CSS", InsertText: `style={$0}`, InsertTextFormat: 2},
+			{Label: "activeClass", Kind: 10, Detail: "CSS class appended when route is active", InsertText: `activeClass="$0"`, InsertTextFormat: 2},
+			{Label: "class", Kind: 10, Detail: "Base CSS class", InsertText: `class="$0"`, InsertTextFormat: 2},
+			{Label: "replace", Kind: 10, Detail: "Use history.replaceState instead of pushState", InsertText: `replace`, InsertTextFormat: 1},
+			{Label: "target", Kind: 10, Detail: "Anchor target (e.g. \"_blank\")", InsertText: `target="${1:_blank}"`, InsertTextFormat: 2},
+		}, true
+	}
+
+	return nil, false
+}
+
+type nsImportInfo struct {
+	from       string
+	localAlias string
+}
+
+func scanNamespaceImports(text string) []nsImportInfo {
+	var out []nsImportInfo
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, `from "`) || strings.Contains(trimmed, "{") {
+			continue
+		}
+		parts := strings.SplitN(trimmed, `"`, 3)
+		if len(parts) < 3 {
+			continue
+		}
+		after := strings.TrimSpace(parts[2])
+		if !strings.HasPrefix(after, "use ") {
+			continue
+		}
+		rest := strings.Fields(strings.TrimPrefix(after, "use "))
+		if len(rest) == 0 {
+			continue
+		}
+		alias := rest[0]
+		if len(rest) >= 3 && rest[1] == "as" {
+			alias = rest[2]
+		}
+		out = append(out, nsImportInfo{from: parts[1], localAlias: alias})
+	}
+	return out
 }
 
 func isInsideGoImportBlock(lines []string, line int, curLine string) bool {
