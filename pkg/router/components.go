@@ -1,0 +1,124 @@
+package router
+
+import (
+	"io"
+	"strings"
+
+	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
+)
+
+// LinkProps configures a <router.Link> anchor component.
+type LinkProps struct {
+	To          string
+	Class       string
+	ActiveClass string
+	Style       any
+	ActiveStyle any
+	Replace     bool
+	Target      string
+}
+
+// NewLink renders an <a> element wired for SPA History API + WebSocket navigation when internal.
+func NewLink(ctx *goxrt.Context, props LinkProps, children func(w io.Writer) error) goxrt.Component {
+	return &linkComponent{
+		ctx:      ctx,
+		props:    props,
+		children: children,
+	}
+}
+
+type linkComponent struct {
+	ctx      *goxrt.Context
+	props    LinkProps
+	children func(w io.Writer) error
+}
+
+func (l *linkComponent) Render(w io.Writer) error {
+	href := l.props.To
+	if href == "" {
+		href = "/"
+	}
+
+	if _, err := io.WriteString(w, "<a"); err != nil {
+		return err
+	}
+	if err := goxrt.WriteAttr(w, "href", href); err != nil {
+		return err
+	}
+
+	isInternal := l.props.Target == "" && !isExternalOrHashHref(href)
+	if isInternal {
+		if err := goxrt.WriteAttr(w, "data-gox-link", "1"); err != nil {
+			return err
+		}
+		if l.props.Replace {
+			if err := goxrt.WriteAttr(w, "data-gox-replace", "1"); err != nil {
+				return err
+			}
+		}
+	}
+	if l.props.Target != "" {
+		if err := goxrt.WriteAttr(w, "target", l.props.Target); err != nil {
+			return err
+		}
+	}
+
+	active := Use(l.ctx).IsActive(href)
+	if active {
+		if err := goxrt.WriteAttr(w, "aria-current", "page"); err != nil {
+			return err
+		}
+	}
+
+	cls := l.props.Class
+	if active && l.props.ActiveClass != "" {
+		if cls != "" {
+			cls += " " + l.props.ActiveClass
+		} else {
+			cls = l.props.ActiveClass
+		}
+	}
+	st := l.props.Style
+	if active && l.props.ActiveStyle != nil {
+		st = l.props.ActiveStyle
+	}
+	if cls != "" || st != nil {
+		if err := goxrt.WriteClassAndStyle(w, l.ctx, cls, st); err != nil {
+			return err
+		}
+	}
+
+	if _, err := io.WriteString(w, ">"); err != nil {
+		return err
+	}
+	if l.children != nil {
+		if err := l.children(w); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, "</a>")
+	return err
+}
+
+func isExternalOrHashHref(href string) bool {
+	lower := strings.ToLower(strings.TrimSpace(href))
+	return strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "//") ||
+		strings.HasPrefix(lower, "mailto:") ||
+		strings.HasPrefix(lower, "tel:") ||
+		strings.HasPrefix(lower, "#")
+}
+
+// NewOutlet renders the next nested sub-layout or matched page component in the active layout chain.
+func NewOutlet(ctx *goxrt.Context) goxrt.Component {
+	return &outletComponent{ctx: ctx}
+}
+
+type outletComponent struct {
+	ctx *goxrt.Context
+}
+
+func (o *outletComponent) Render(w io.Writer) error {
+	return o.ctx.RenderOutlet(w)
+}
