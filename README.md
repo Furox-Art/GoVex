@@ -95,6 +95,16 @@ export component App() {
 
 ---
 
+## Responsive by Design (`govex/styles`)
+
+Layouts, responsive grids (`AutoGrid`, `Stack`, `Fluid`), breakpoints (`Sm`, `Md`, `Lg`, `Xl`), and `Dark` mode are authored as typed Go structs and compiled into deduplicated native CSS with zero JavaScript overhead:
+
+![GoVex Studio responsive showcase across Desktop (1200x760 Light, 3 columns), Tablet (700x780 Light, 2 columns), and Mobile (390x780 Dark, 1 column)](docs/media/responsive-devices.png)
+
+_The same [`examples/studio`](examples/studio) page adapting across desktop, tablet, and mobile viewports using `styles.AutoGrid` and `Dark` styles. See [Styling and Responsive Design](docs/styling-and-responsive.md) for the full API._
+
+---
+
 ## Multi-Page Routing
 
 Multi-page apps define their HTML shell, static asset directory, and route tree declaratively in `_app.gox`, backed by the stdlib radix-tree router in `govex/router`:
