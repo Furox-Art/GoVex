@@ -87,18 +87,45 @@ func (p *parser) parseFile() (*File, error) {
 			}
 			file.GoDecls = append(file.GoDecls, decl)
 
+		case "app":
+			if file.App != nil {
+				return nil, p.errf("duplicate 'app' configuration block")
+			}
+			seenDecl = true
+			appCfg, err := p.parseAppBlock()
+			if err != nil {
+				return nil, err
+			}
+			file.App = appCfg
+
+		case "routes":
+			seenDecl = true
+			rb, err := p.parseRouteBlock(false)
+			if err != nil {
+				return nil, err
+			}
+			file.Routes = append(file.Routes, rb)
+
 		case "export":
 			seenDecl = true
 			p.readIdent()
 			p.skipWhitespaceAndComments()
-			if p.peekIdent() != "component" {
-				return nil, p.errf("expected 'component' after 'export', got %q", p.peekIdent())
+			switch p.peekIdent() {
+			case "component":
+				comp, err := p.parseComponent(true)
+				if err != nil {
+					return nil, err
+				}
+				file.Components = append(file.Components, comp)
+			case "routes":
+				rb, err := p.parseRouteBlock(true)
+				if err != nil {
+					return nil, err
+				}
+				file.Routes = append(file.Routes, rb)
+			default:
+				return nil, p.errf("expected 'component' or 'routes' after 'export', got %q", p.peekIdent())
 			}
-			comp, err := p.parseComponent(true)
-			if err != nil {
-				return nil, err
-			}
-			file.Components = append(file.Components, comp)
 
 		case "component":
 			seenDecl = true

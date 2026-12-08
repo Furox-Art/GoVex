@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/newoxanamerym/GoVex/internal/modfile"
@@ -38,6 +39,9 @@ func (s *Server) definition(uri string, line, char int) any {
 	if !ok {
 		return nil
 	}
+	if loc := s.goxRouterDefinition(uri, text, line, char); loc != nil {
+		return loc
+	}
 	if loc := s.goxComponentDefinition(uri, text, line, char); loc != nil {
 		return loc
 	}
@@ -63,7 +67,27 @@ func (s *Server) goxSymbolHover(uri, text string, line, char int) any {
 	if line < 0 || line >= len(lines) {
 		return nil
 	}
-	curLine := strings.TrimSpace(lines[line])
+	rawLine := lines[line]
+	curLine := strings.TrimSpace(rawLine)
+	if routerAlias := detectRouterImportAlias(text); routerAlias != "" {
+		word := wordAt(rawLine, char)
+		if word == "Outlet" && strings.Contains(rawLine, routerAlias+".Outlet") {
+			return map[string]any{
+				"contents": map[string]any{
+					"kind":  "markdown",
+					"value": "```go\nfunc router.NewOutlet(ctx *runtime.Context) runtime.Component\n```\nRenders the next nested sub-layout or active leaf page component in the layout chain (`pkg/router/components.go`).",
+				},
+			}
+		}
+		if word == "Link" && strings.Contains(rawLine, routerAlias+".Link") {
+			return map[string]any{
+				"contents": map[string]any{
+					"kind":  "markdown",
+					"value": "```go\nfunc router.NewLink(ctx *runtime.Context, props router.LinkProps, children func(io.Writer) error) runtime.Component\n```\nSPA navigation `<a>` element using History API + WebSocket (`pkg/router/components.go`).\n\nProps: `to`, `class`, `activeClass`, `style`, `activeStyle`, `replace`, `target`.",
+				},
+			}
+		}
+	}
 	if !strings.HasPrefix(curLine, `from "`) {
 		return nil
 	}
@@ -133,12 +157,14 @@ func (s *Server) goxComponentDefinition(uri, text string, line, char int) any {
 		return nil
 	}
 
-	astFile, err := parser.Parse(text)
-	if err != nil {
-		return nil
+	var goxImports []parser.GoxImport
+	if astFile, err := parser.Parse(text); err == nil {
+		goxImports = astFile.GoxImports
+	} else {
+		goxImports = scanGoxImportsFallback(text)
 	}
 	quoted := quotedStringAt(lines[line], char)
-	for _, imp := range astFile.GoxImports {
+	for _, imp := range goxImports {
 		targetDir, err := mf.Resolve(imp.From)
 		if err != nil {
 			continue
@@ -172,6 +198,147 @@ func (s *Server) goxComponentDefinition(uri, text string, line, char int) any {
 		}
 	}
 	return nil
+}
+
+func (s *Server) goxRouterDefinition(uri, text string, line, char int) any {
+	lines := strings.Split(text, "\n")
+	if line < 0 || line >= len(lines) {
+		return nil
+	}
+	rawLine := lines[line]
+	word := wordAt(rawLine, char)
+	if word == "" && quotedStringAt(rawLine, char) == "" {
+		return nil
+	}
+
+	routerAlias := detectRouterImportAlias(text)
+	if routerAlias == "" {
+		return nil
+	}
+
+	var relFile, declMatch string
+	switch word {
+	case "Outlet", "NewOutlet":
+		if strings.Contains(rawLine, routerAlias+".") {
+			relFile, declMatch = "pkg/router/components.go", "func NewOutlet("
+		}
+	case "Link", "NewLink":
+		if strings.Contains(rawLine, routerAlias+".") {
+			relFile, declMatch = "pkg/router/components.go", "func NewLink("
+		}
+	case "LinkProps":
+		relFile, declMatch = "pkg/router/components.go", "type LinkProps struct"
+	case "Nav":
+		relFile, declMatch = "pkg/router/nav.go", "type Nav struct"
+	case "Tree", "NewTree":
+		relFile, declMatch = "pkg/router/radix.go", "type Tree struct"
+	case routerAlias:
+		switch {
+		case strings.Contains(rawLine, routerAlias+".Outlet"):
+			relFile, declMatch = "pkg/router/components.go", "func NewOutlet("
+		case strings.Contains(rawLine, routerAlias+".Link"):
+			relFile, declMatch = "pkg/router/components.go", "func NewLink("
+		case strings.Contains(rawLine, routerAlias+".Nav"):
+			relFile, declMatch = "pkg/router/nav.go", "type Nav struct"
+		case strings.Contains(rawLine, routerAlias+".Tree"), strings.Contains(rawLine, routerAlias+".NewTree"):
+			relFile, declMatch = "pkg/router/radix.go", "type Tree struct"
+		default:
+			relFile, declMatch = "pkg/router/components.go", "package router"
+		}
+	default:
+		if q := quotedStringAt(rawLine, char); q == "govex/router" || q == "govex/pkg/router" || q == "gox/router" {
+			relFile, declMatch = "pkg/router/components.go", "package router"
+		}
+	}
+	if relFile == "" {
+		return nil
+	}
+
+	fullPath := resolveSDKSourceFile(uriToPath(uri), relFile)
+	if fullPath == "" {
+		return nil
+	}
+	declLine := findLinePrefixInFile(fullPath, declMatch)
+	return map[string]any{
+		"uri": pathToFileURI(fullPath),
+		"range": lspRange{
+			Start: lspPosition{Line: declLine, Character: 0},
+			End:   lspPosition{Line: declLine, Character: len(declMatch)},
+		},
+	}
+}
+
+func resolveSDKSourceFile(docPath, relFile string) string {
+	dir := filepath.Dir(docPath)
+	for dir != "" {
+		cand := filepath.Join(dir, filepath.FromSlash(relFile))
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+		sdkCand := filepath.Join(dir, ".gox", "_sdk", filepath.FromSlash(relFile))
+		if _, err := os.Stat(sdkCand); err == nil {
+			return sdkCand
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	if _, file, _, ok := runtime.Caller(0); ok {
+		cand := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", filepath.FromSlash(relFile)))
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return ""
+}
+
+func findLinePrefixInFile(path, needle string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, needle) {
+			return i
+		}
+	}
+	return 0
+}
+
+func scanGoxImportsFallback(text string) []parser.GoxImport {
+	var imps []parser.GoxImport
+	for i, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, `from "`) {
+			continue
+		}
+		parts := strings.SplitN(trimmed, `"`, 3)
+		if len(parts) < 3 {
+			continue
+		}
+		from := parts[1]
+		after := parts[2]
+		open := strings.IndexByte(after, '{')
+		closeIdx := strings.IndexByte(after, '}')
+		if open != -1 && closeIdx > open {
+			var items []parser.ImportItem
+			for _, seg := range strings.Split(after[open+1:closeIdx], ",") {
+				fields := strings.Fields(seg)
+				if len(fields) == 0 {
+					continue
+				}
+				it := parser.ImportItem{Name: fields[0]}
+				if len(fields) >= 3 && fields[1] == "as" {
+					it.Alias = fields[2]
+				}
+				items = append(items, it)
+			}
+			imps = append(imps, parser.GoxImport{From: from, IsNamed: true, Items: items, Line: i + 1})
+		}
+	}
+	return imps
 }
 
 func quotedStringAt(line string, col int) string {
@@ -242,6 +409,21 @@ func findComponentDeclInDir(dir, compName string) map[string]any {
 					"range": lspRange{
 						Start: lspPosition{Line: ln, Character: 0},
 						End:   lspPosition{Line: ln, Character: len(c.Name)},
+					},
+				}
+			}
+		}
+		for _, rb := range f.Routes {
+			if rb.Name == compName {
+				ln := rb.Line - 1
+				if ln < 0 {
+					ln = 0
+				}
+				return map[string]any{
+					"uri": pathToFileURI(fp),
+					"range": lspRange{
+						Start: lspPosition{Line: ln, Character: 0},
+						End:   lspPosition{Line: ln, Character: len(rb.Name)},
 					},
 				}
 			}

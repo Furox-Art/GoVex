@@ -748,3 +748,213 @@ export component App() {
 		t.Fatalf("expected 0 diagnostics for valid derived syntax, got: %+v", cleanDiags)
 	}
 }
+
+func TestAppAndRoutesLSPShadowCompletionDefinitionAndDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "core", "pages"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "core", "layouts"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "core", "admin"), 0o755)
+
+	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map {
+	root    -> "./_app.gox"
+	layouts -> "./core/layouts/"
+	pages   -> "./core/pages/"
+	admin   -> "./core/admin/"
+}`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "core", "layouts", "Main.gox"), []byte(`mod layouts
+import "govex/router"
+export component Main() { return <div><router.Outlet /></div> }
+`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "core", "pages", "Pages.gox"), []byte(`mod pages
+import "govex/router"
+export component Home() { return <h1>Home</h1> }
+export component User(nav *router.Nav, id int) { return <h1>{id}</h1> }
+export component NotFound() { return <h1>404</h1> }
+`), 0o644)
+
+	adminRouterPath := filepath.Join(dir, "core", "admin", "router.gox")
+	_ = os.WriteFile(adminRouterPath, []byte(`mod __route__
+from "pages" use { Home }
+export routes AdminRoutes {
+	"/" -> Home
+}
+`), 0o644)
+
+	appSrc := `mod __app__
+
+from "layouts" use { Main }
+from "pages"   use { Home, User, NotFound }
+from "admin"   use { AdminRoutes }
+
+import (
+	"govex/router"
+	"studio/core/auth"
+)
+
+app {
+	lang  = "en"
+	title = "Studio"
+}
+
+routes {
+	layout Main
+	guard auth.RequireAdmin
+	"/"           -> Home
+	"/users/{id}" -> User
+	"/admin"      -> AdminRoutes
+	_             -> NotFound
+}
+`
+	appPath := filepath.Join(dir, "_app.gox")
+	_ = os.WriteFile(appPath, []byte(appSrc), 0o644)
+
+	// 1. Shadow Go preserves line count, rewrites govex/router, comments app, rewrites guard -> `_ =`
+	doc := buildShadowGo(appSrc)
+	if strings.Count(doc.Code, "\n") != strings.Count(appSrc, "\n") {
+		t.Fatalf("shadow line count mismatch")
+	}
+	if !strings.Contains(doc.Code, `"github.com/newoxanamerym/GoVex/pkg/router"`) {
+		t.Errorf("expected govex/router rewritten in shadow Go:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, "_ = auth.RequireAdmin") {
+		t.Errorf("expected guard rewritten to `_ = auth.RequireAdmin`:\n%s", doc.Code)
+	}
+
+	// 2. ValidateDocument cleanly validates valid _app.gox and catches E040 / E042
+	if diags := ValidateDocument(appPath, appSrc); len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for valid _app.gox, got: %+v", diags)
+	}
+	badApp := strings.Replace(appSrc, `"/users/{id}" -> User`, `"/users" -> User`, 1)
+	if diags := ValidateDocument(appPath, badApp); !diags.ContainsCode("E040") {
+		t.Fatalf("expected E040 diagnostic when {id} is missing, got: %+v", diags)
+	}
+	conflictApp := strings.Replace(appSrc, `"/admin"      -> AdminRoutes`, `"/users/{slug}" -> Home`, 1)
+	if diags := ValidateDocument(appPath, conflictApp); !diags.ContainsCode("E042") {
+		t.Fatalf("expected E042 diagnostic on conflicting route params, got: %+v", diags)
+	}
+
+	// 3. Completions inside app {}, routes {}, from "admin" use { }, and import ()
+	srv := NewServer(strings.NewReader(""), io.Discard)
+	appURI := pathToFileURI(appPath)
+	srv.docs[appURI] = appSrc
+
+	appItems := srv.complete(appURI, 12, 1) // inside app { ... }
+	hasLabel := func(items []completionItem, want string) bool {
+		for _, it := range items {
+			if it.Label == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasLabel(appItems, "titleTemplate") || !hasLabel(appItems, "static") {
+		t.Errorf("expected app config completions, got: %+v", appItems)
+	}
+
+	routeDirectiveItems := srv.complete(appURI, 17, 1) // inside routes { ... }
+	if !hasLabel(routeDirectiveItems, "layout") || !hasLabel(routeDirectiveItems, "guard") {
+		t.Errorf("expected routes directive completions, got: %+v", routeDirectiveItems)
+	}
+
+	routeTargetSrc := strings.Replace(appSrc, `"/"           -> Home`, `"/"           -> `, 1)
+	srv.docs[appURI] = routeTargetSrc
+	targetItems := srv.complete(appURI, 19, 18) // right after `"/" -> `
+	if !hasLabel(targetItems, "Home") || !hasLabel(targetItems, "AdminRoutes") {
+		t.Errorf("expected route target completions (Home, AdminRoutes), got: %+v", targetItems)
+	}
+
+	fromAdminLine := `from "admin"   use { `
+	srv.docs[appURI] = fromAdminLine
+	fromItems := srv.complete(appURI, 0, len(fromAdminLine))
+	if !hasLabel(fromItems, "AdminRoutes") {
+		t.Errorf("expected AdminRoutes in from \"admin\" use { completion, got: %+v", fromItems)
+	}
+
+	srv.docs[appURI] = "import (\n\t\"\n)"
+	impItems := srv.complete(appURI, 1, 2)
+	if !hasLabel(impItems, "govex/router") {
+		t.Errorf("expected govex/router in Go import completion, got: %+v", impItems)
+	}
+
+	// 4. Go-to-Definition on AdminRoutes in `_app.gox` jumps to `core/admin/router.gox`
+	srv.docs[appURI] = appSrc
+	loc := srv.definition(appURI, 4, 21) // `from "admin"   use { AdminRoutes }`
+	locMap, _ := loc.(map[string]any)
+	if locMap == nil || locMap["uri"] != pathToFileURI(adminRouterPath) {
+		t.Fatalf("expected Go-to-Definition to jump to %s, got: %#v", pathToFileURI(adminRouterPath), loc)
+	}
+}
+
+func TestJSXRouterCompletionHoverAndDefinition(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "core", "layouts"), 0o755)
+	layoutPath := filepath.Join(dir, "core", "layouts", "Main.gox")
+
+	src := `mod layouts
+
+import "govex/router"
+
+export component Main() {
+	return (
+		<div>
+			<router. />
+			<router.Link to="/">Home</router.Link>
+			<router.Link 
+			<router.Outlet />
+		</div>
+	)
+}
+`
+	srv := NewServer(strings.NewReader(""), io.Discard)
+	uri := pathToFileURI(layoutPath)
+	srv.docs[uri] = src
+
+	findItem := func(items []completionItem, label string) (completionItem, bool) {
+		for _, it := range items {
+			if it.Label == label {
+				return it, true
+			}
+		}
+		return completionItem{}, false
+	}
+
+	// 1. Completion inside `<router. />` returns Outlet/Link without duplicating `/>`
+	items := srv.complete(uri, 7, 11) // right after `<router.` on `<router. />`
+	outlet, okO := findItem(items, "Outlet")
+	link, okL := findItem(items, "Link")
+	if !okO || !okL {
+		t.Fatalf("expected Outlet and Link completions on <router. />, got: %+v", items)
+	}
+	if outlet.InsertText != "Outlet" || link.InsertText != "Link" {
+		t.Errorf("expected plain InsertText when `/>` follows cursor, got outlet=%q link=%q", outlet.InsertText, link.InsertText)
+	}
+
+	// 2. Completion inside `<router.Link ` returns LinkProps attributes
+	attrItems := srv.complete(uri, 9, 16) // right after `<router.Link `
+	if _, ok := findItem(attrItems, "activeStyle"); !ok {
+		t.Errorf("expected activeStyle attr completion on <router.Link, got: %+v", attrItems)
+	}
+	if _, ok := findItem(attrItems, "to"); !ok {
+		t.Errorf("expected to attr completion on <router.Link, got: %+v", attrItems)
+	}
+
+	// 3. Hover on `<router.Outlet />` and `<router.Link>` returns documentation
+	if h := srv.goxSymbolHover(uri, src, 10, 14); h == nil {
+		t.Errorf("expected hover docs for <router.Outlet />")
+	}
+	if h := srv.goxSymbolHover(uri, src, 8, 12); h == nil {
+		t.Errorf("expected hover docs for <router.Link>")
+	}
+
+	// 4. Ctrl+Click (definition) on `Outlet` and `Link` jumps to pkg/router/components.go
+	defOutlet, _ := srv.goxRouterDefinition(uri, src, 10, 14).(map[string]any)
+	if defOutlet == nil || !strings.HasSuffix(fmt.Sprint(defOutlet["uri"]), "/pkg/router/components.go") {
+		t.Fatalf("expected definition of <router.Outlet /> in pkg/router/components.go, got: %#v", defOutlet)
+	}
+	defLink, _ := srv.goxRouterDefinition(uri, src, 8, 12).(map[string]any)
+	if defLink == nil || !strings.HasSuffix(fmt.Sprint(defLink["uri"]), "/pkg/router/components.go") {
+		t.Fatalf("expected definition of <router.Link> in pkg/router/components.go, got: %#v", defLink)
+	}
+}

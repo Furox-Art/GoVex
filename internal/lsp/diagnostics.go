@@ -172,6 +172,9 @@ func findProjectRoot(startDir string) string {
 		return ""
 	}
 	for {
+		if _, err := os.Stat(filepath.Join(dir, "_app.gox")); err == nil {
+			return dir
+		}
 		if _, err := os.Stat(filepath.Join(dir, "core", "App.gox")); err == nil {
 			return dir
 		}
@@ -195,7 +198,11 @@ func findProjectRoot(startDir string) string {
 // parseGoCompilerErrors parses lines like `gen/App/app_gox.go:28:12: error.Sprintf undefined ...`
 // and maps the generated Go line back to the matching line in the user's .gox file.
 func parseGoCompilerErrors(output, goxFilePath, goxText, genDir string) diag.List {
-	base := strings.ToLower(strings.TrimSuffix(filepath.Base(goxFilePath), ".gox")) + "_gox.go"
+	stem := strings.TrimLeft(strings.TrimSuffix(filepath.Base(goxFilePath), ".gox"), "_")
+	if stem == "" {
+		stem = "app"
+	}
+	base := strings.ToLower(stem) + "_gox.go"
 	goxLines := strings.Split(goxText, "\n")
 
 	var out diag.List
