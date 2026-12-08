@@ -93,6 +93,41 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 		genMod = userMod
 	}
 
+	var allowedDirs []string
+	var rootEntryFile string
+	if rootPath, rootErr := b.findRootGox(); rootErr == nil {
+		if rootBytes, readErr := os.ReadFile(rootPath); readErr == nil {
+			if rootAST, parseErr := parser.Parse(string(rootBytes)); parseErr == nil && rootAST.App != nil && rootAST.App.Src != "" {
+				rootEntryFile = filepath.Clean(rootPath)
+				srcDir := filepath.Clean(filepath.Join(b.ProjectDir, filepath.FromSlash(rootAST.App.Src)))
+				allowedDirs = append(allowedDirs, srcDir)
+				if mf != nil {
+					for _, entry := range mf.Entries {
+						if target, rErr := mf.Resolve(entry.Alias); rErr == nil {
+							allowedDirs = append(allowedDirs, filepath.Clean(target))
+						}
+					}
+				}
+			}
+		}
+	}
+
+	inSrcScope := func(p string) bool {
+		if len(allowedDirs) == 0 {
+			return true
+		}
+		clean := filepath.Clean(p)
+		if clean == rootEntryFile {
+			return true
+		}
+		for _, dir := range allowedDirs {
+			if clean == dir || strings.HasPrefix(clean, dir+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+
 	err = filepath.WalkDir(b.ProjectDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -105,6 +140,9 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 			return nil
 		}
 		if !strings.HasSuffix(d.Name(), ".gox") || modfile.IsModFile(d.Name()) {
+			return nil
+		}
+		if !inSrcScope(path) {
 			return nil
 		}
 
@@ -198,33 +236,38 @@ func (b *Builder) Build(outputBin string, devMode bool) (BuildStats, error) {
 	return stats, nil
 }
 
-// findRootGox locates the project's entrypoint `App.gox` file:
-//  1. `root` alias in `_mod.gox` or `_mods.gox` (must be named `App.gox`, or directory containing `App.gox`)
-//  2. `core/App.gox`
-//  3. `src/App.gox`
-//  4. `App.gox`
+// findRootGox locates the project's entrypoint `.gox` file (`_app.gox` or `App.gox`):
+//  1. `root` (or `app` / `route`) alias in `_mod.gox` or `_mods.gox`
+//  2. `_app.gox`
+//  3. `core/App.gox`
+//  4. `src/App.gox`
+//  5. `App.gox`
 func (b *Builder) findRootGox() (string, error) {
 	if mf, err := modfile.Load(b.ProjectDir); err == nil {
-		if rootPath, err := mf.Resolve("root"); err == nil {
+		for _, key := range []string{"root", "app", "route"} {
+			rootPath, err := mf.Resolve(key)
+			if err != nil {
+				continue
+			}
 			info, statErr := os.Stat(rootPath)
 			if statErr != nil {
-				return "", fmt.Errorf("root alias target not found (%s): %w", rootPath, statErr)
+				return "", fmt.Errorf("%s alias target not found (%s): %w", key, rootPath, statErr)
 			}
 			if info.IsDir() {
-				candidate := filepath.Join(rootPath, "App.gox")
-				if _, err := os.Stat(candidate); err != nil {
-					return "", fmt.Errorf("root directory %s must contain App.gox", rootPath)
+				for _, name := range []string{"_app.gox", "App.gox"} {
+					candidate := filepath.Join(rootPath, name)
+					if _, err := os.Stat(candidate); err == nil {
+						return candidate, nil
+					}
 				}
-				return candidate, nil
-			}
-			if filepath.Base(rootPath) != "App.gox" {
-				return "", fmt.Errorf("root entrypoint must be named App.gox (got %s)", filepath.Base(rootPath))
+				return "", fmt.Errorf("%s directory %s must contain _app.gox or App.gox", key, rootPath)
 			}
 			return rootPath, nil
 		}
 	}
 
 	candidates := []string{
+		filepath.Join(b.ProjectDir, "_app.gox"),
 		filepath.Join(b.ProjectDir, "core", "App.gox"),
 		filepath.Join(b.ProjectDir, "src", "App.gox"),
 		filepath.Join(b.ProjectDir, "App.gox"),
@@ -234,7 +277,7 @@ func (b *Builder) findRootGox() (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("no entrypoint found: create core/App.gox (declaring `export component App()`) or set `root -> \"...\"` in _mod.gox")
+	return "", fmt.Errorf("no entrypoint found: create _app.gox (`mod __app__`), core/App.gox (`export component App()`), or set `root -> \"...\"` in _mod.gox")
 }
 
 const sdkMinGoVersion = "1.22"
@@ -404,7 +447,7 @@ func (b *Builder) ensureProjectWorkspace(hasRootGoMod bool, userModName, extraDi
 	return writeIfChanged(workPath, []byte(content))
 }
 
-// ensureAutoMain generates `.gox/go.mod` and `.gox/main.go` mounting the root component.
+// ensureAutoMain generates `.gox/go.mod` and `.gox/main.go` mounting either `_app.gox` router or root component.
 func (b *Builder) ensureAutoMain() error {
 	rootPath, err := b.findRootGox()
 	if err != nil {
@@ -419,6 +462,13 @@ func (b *Builder) ensureAutoMain() error {
 		return fmt.Errorf("parse root %s: %w", rootPath, err)
 	}
 
+	if astFile.App != nil || len(astFile.Routes) > 0 {
+		return b.ensureRouterAutoMain(rootPath, astFile)
+	}
+	if filepath.Base(rootPath) != "App.gox" {
+		return fmt.Errorf("root entrypoint must be named App.gox (or declare `mod __app__` with `routes { ... }`, got %s)", filepath.Base(rootPath))
+	}
+
 	var rootComp *parser.Component
 	for _, c := range astFile.Components {
 		if c.Name == "App" {
@@ -427,7 +477,7 @@ func (b *Builder) ensureAutoMain() error {
 		}
 	}
 	if rootComp == nil {
-		return fmt.Errorf("root file %s must declare `export component App()`", rootPath)
+		return fmt.Errorf("root file %s must declare `export component App()` (or `mod __app__` with `app`/`routes`)", rootPath)
 	}
 	if !rootComp.Exported {
 		return fmt.Errorf("root component App() in %s must be exported: use `export component App()`", rootPath)
@@ -464,6 +514,123 @@ func main() {
 
 	mainPath := filepath.Join(b.WorkDir, "main.go")
 	return writeIfChanged(mainPath, []byte(mainContent))
+}
+
+func (b *Builder) ensureRouterAutoMain(rootPath string, astFile *parser.File) error {
+	if astFile.Module != "__app__" {
+		return fmt.Errorf("app manifest %s must declare `mod __app__` (got `mod %s`)", rootPath, astFile.Module)
+	}
+	if len(astFile.Routes) == 0 {
+		return fmt.Errorf("app manifest %s must declare a `routes { ... }` block", rootPath)
+	}
+
+	if err := b.EnsureGoMod(); err != nil {
+		return err
+	}
+
+	var hasStatic bool
+	var absStaticDir string
+	if astFile.App != nil && astFile.App.Static != "" {
+		absStaticDir = filepath.Clean(filepath.Join(b.ProjectDir, filepath.FromSlash(astFile.App.Static)))
+		copied, copyErr := b.syncStaticAssets(absStaticDir)
+		if copyErr != nil {
+			return fmt.Errorf("sync static assets from %s: %w", absStaticDir, copyErr)
+		}
+		hasStatic = copied
+	}
+
+	defaultTitle := filepath.Base(b.ProjectDir)
+	configApply := fmt.Sprintf("\ttitle := %q\n", defaultTitle)
+	if astFile.App != nil {
+		configApply = fmt.Sprintf(`	cfg := rootpkg.AppConfig()
+	title := cfg.Title
+	if title == "" {
+		title = %q
+	}
+`, defaultTitle)
+	}
+
+	var extraImports, embedDecl, staticWire string
+	if hasStatic {
+		extraImports = "\t\"embed\"\n\t\"io/fs\"\n"
+		embedDecl = "//go:embed all:_static\nvar embeddedStatic embed.FS\n\n"
+		staticWire = fmt.Sprintf(`	if sub, err := fs.Sub(embeddedStatic, "_static"); err == nil {
+		app.StaticFS = sub
+	}
+	app.StaticDir = %q
+`, absStaticDir)
+	} else if absStaticDir != "" {
+		staticWire = fmt.Sprintf("\tapp.StaticDir = %q\n", absStaticDir)
+	}
+
+	cfgWire := ""
+	if astFile.App != nil {
+		cfgWire = `	if cfg.Lang != "" {
+		app.Lang = cfg.Lang
+	}
+	app.TitleTemplate = cfg.TitleTemplate
+	app.HeadHTML = cfg.HeadHTML
+`
+	}
+
+	mainContent := fmt.Sprintf(`// Code generated by GoVex. DO NOT EDIT.
+package main
+
+import (
+%s	"log"
+
+	rootpkg "__gox_internal__/gen/%s"
+	"github.com/newoxanamerym/GoVex/pkg/server"
+)
+
+%sfunc main() {
+%s	app := server.NewWithRouter(title, rootpkg.BuildRouter())
+%s%s	if err := app.ListenAndServe(":3000"); err != nil {
+		log.Fatal(err)
+	}
+}
+`, extraImports, astFile.Module, embedDecl, configApply, cfgWire, staticWire)
+
+	mainPath := filepath.Join(b.WorkDir, "main.go")
+	return writeIfChanged(mainPath, []byte(mainContent))
+}
+
+func (b *Builder) syncStaticAssets(srcDir string) (bool, error) {
+	info, err := os.Stat(srcDir)
+	if err != nil || !info.IsDir() {
+		return false, nil
+	}
+	destRoot := filepath.Join(b.WorkDir, "_static")
+	if err := os.RemoveAll(destRoot); err != nil {
+		return false, err
+	}
+	fileCount := 0
+	walkErr := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, p)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(destRoot, rel)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		fileCount++
+		return os.WriteFile(dest, data, 0o644)
+	})
+	if walkErr != nil {
+		return false, walkErr
+	}
+	return fileCount > 0, nil
 }
 
 func localGoXRepoExists(root string) bool {
