@@ -16,7 +16,10 @@ import (
 	"github.com/newoxanamerym/GoVex/internal/parser"
 )
 
-const RuntimeImportPath = "github.com/newoxanamerym/GoVex/pkg/runtime"
+const (
+	RuntimeImportPath = "github.com/newoxanamerym/GoVex/pkg/runtime"
+	RouterImportPath  = "github.com/newoxanamerym/GoVex/pkg/router"
+)
 
 // Options configures Vex compilation behavior.
 type Options struct {
@@ -79,17 +82,24 @@ func CompileFile(srcPath, outDir string, opts Options) (string, error) {
 	if opts.SourceDir == "" {
 		opts.SourceDir = filepath.Dir(srcPath)
 	}
+	pkgName := opts.PackageName
+	if pkgName == "" {
+		pkgName = EffectiveModuleName(srcPath, astFile.Module, opts.ModFile)
+		opts.PackageName = pkgName
+	}
+
 	outBytes, err := Compile(astFile, opts)
 	if err != nil {
 		return "", fmt.Errorf("vex compile %s: %w", srcPath, err)
 	}
 
-	pkgName := astFile.Module
-	if opts.PackageName != "" {
-		pkgName = opts.PackageName
-	}
-
 	base := strings.TrimSuffix(filepath.Base(srcPath), filepath.Ext(srcPath))
+	// Strip leading underscore in generated Go filenames (e.g. `_app.gox` -> `app_gox.go`)
+	// because Go treats `*_test.go` specially and `_` prefixes are unnecessary in gen/.
+	base = strings.TrimLeft(base, "_")
+	if base == "" {
+		base = "app"
+	}
 	targetDir := filepath.Join(outDir, pkgName)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return "", fmt.Errorf("vex mkdir %s: %w", targetDir, err)
@@ -103,17 +113,24 @@ func CompileFile(srcPath, outDir string, opts Options) (string, error) {
 }
 
 type compiler struct {
-	file             *parser.File
-	opts             Options
-	buf              bytes.Buffer
-	usesFmt          bool
-	evtCounter       int
-	childCounter     int
-	boundFields      map[string]bool
-	resolvedImports  []resolvedGoxImport
-	resolvedCSSFiles []string
-	compSymbols      map[string]string            // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
-	nsModules        map[string]*scannedGoxModule // Namespace alias -> scanned module info (for `<ui.Header />`)
+	file              *parser.File
+	opts              Options
+	buf               bytes.Buffer
+	usesFmt           bool
+	usesIO            bool
+	usesRuntime       bool
+	usesRouter        bool
+	usesStrconv       bool
+	routerImportAlias string
+	evtCounter        int
+	childCounter      int
+	boundFields       map[string]bool
+	resolvedImports   []resolvedGoxImport
+	resolvedCSSFiles  []string
+	compSymbols       map[string]string            // Named JSX Tag -> Go ctor call, e.g. "Header" -> "ui.NewHeader"
+	compParams        map[string][]parser.Param    // Named JSX Tag / local component -> declared Go params
+	routeSymbols      map[string]string            // Named Route -> Go builder func, e.g. "AdminRoutes" -> "admin.AdminRoutes"
+	nsModules         map[string]*scannedGoxModule // Namespace alias -> scanned module info (for `<ui.Header />`)
 }
 
 func (c *compiler) compile() ([]byte, error) {
@@ -121,8 +138,13 @@ func (c *compiler) compile() ([]byte, error) {
 	if c.opts.PackageName != "" {
 		pkgName = c.opts.PackageName
 	}
+	if pkgName == "__route__" {
+		pkgName = EffectiveModuleName(c.opts.SourceFile, pkgName, c.opts.ModFile)
+	}
 
 	c.compSymbols = make(map[string]string)
+	c.compParams = make(map[string][]parser.Param)
+	c.routeSymbols = make(map[string]string)
 	c.nsModules = make(map[string]*scannedGoxModule)
 	if err := c.validateAndResolveImports(); err != nil {
 		return nil, err
@@ -133,8 +155,26 @@ func (c *compiler) compile() ([]byte, error) {
 		return nil, err
 	}
 
-	// Render components into a body buffer first so we know which stdlib imports are needed (e.g. fmt).
+	// Render components and routes into a body buffer first so we know which stdlib imports are needed (e.g. fmt, strconv).
 	var body bytes.Buffer
+	if c.file.App != nil {
+		c.buf.Reset()
+		if err := c.emitAppConfig(c.file.App); err != nil {
+			return nil, err
+		}
+		body.Write(c.buf.Bytes())
+		body.WriteByte('\n')
+	}
+
+	for _, rb := range c.file.Routes {
+		c.buf.Reset()
+		if err := c.emitRouteBlock(rb); err != nil {
+			return nil, err
+		}
+		body.Write(c.buf.Bytes())
+		body.WriteByte('\n')
+	}
+
 	for _, comp := range c.file.Components {
 		c.buf.Reset()
 		c.evtCounter = 0

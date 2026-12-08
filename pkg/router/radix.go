@@ -1,0 +1,543 @@
+package router
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
+)
+
+// Params holds extracted dynamic route parameters (e.g. "id" from "/projects/{id}").
+type Params map[string]string
+
+// GuardFunc runs before rendering a matched route. Returning ok=false redirects to redirect (or "/").
+type GuardFunc func(ctx context.Context) (redirect string, ok bool)
+
+// LayoutEntry identifies a persistent layout wrapper component in a route's layout chain.
+type LayoutEntry struct {
+	Key     string
+	Factory func(ctx *goxrt.Context) goxrt.Component
+}
+
+// PageFactory builds the leaf component for a matched route and reports whether params were valid.
+// Returning ok=false triggers a 404 fallback (e.g. when a typed `{id}` int param fails parsing).
+type PageFactory func(ctx *goxrt.Context, nav *Nav, params Params) (goxrt.Component, bool)
+
+type routeConfig struct {
+	layouts []LayoutEntry
+	guards  []GuardFunc
+}
+
+// RouteOption configures layouts or guards attached to a route or mounted sub-router.
+type RouteOption func(*routeConfig)
+
+// WithLayouts attaches outer-to-inner persistent layout wrappers to a route.
+func WithLayouts(layouts ...LayoutEntry) RouteOption {
+	return func(cfg *routeConfig) {
+		for _, l := range layouts {
+			if l.Factory != nil {
+				cfg.layouts = append(cfg.layouts, l)
+			}
+		}
+	}
+}
+
+// WithGuards attaches route guard functions executed in order before rendering.
+func WithGuards(guards ...GuardFunc) RouteOption {
+	return func(cfg *routeConfig) {
+		for _, g := range guards {
+			if g != nil {
+				cfg.guards = append(cfg.guards, g)
+			}
+		}
+	}
+}
+
+// MatchResult describes the result of looking up a path in a radix router Tree.
+type MatchResult struct {
+	Matched    bool
+	Pattern    string
+	Params     Params
+	Page       PageFactory
+	Layouts    []LayoutEntry
+	Guards     []GuardFunc
+	RedirectTo string
+}
+
+type node struct {
+	staticChildren map[string]*node
+	paramChild     *node
+	paramName      string
+	catchAllChild  *node
+	catchAllName   string
+
+	hasRoute   bool
+	pattern    string
+	page       PageFactory
+	layouts    []LayoutEntry
+	guards     []GuardFunc
+	redirectTo string
+}
+
+type routeRecord struct {
+	pattern    string
+	page       PageFactory
+	layouts    []LayoutEntry
+	guards     []GuardFunc
+	redirectTo string
+}
+
+// Tree is a stdlib-only segment radix-tree router with static > {param} > {path...} precedence.
+type Tree struct {
+	root            *node
+	records         []routeRecord
+	notFoundPage    PageFactory
+	notFoundLayouts []LayoutEntry
+}
+
+// NewTree creates an empty radix-tree router.
+func NewTree() *Tree {
+	return &Tree{
+		root: &node{staticChildren: make(map[string]*node)},
+	}
+}
+
+// Add registers a route pattern (supporting static segments, `{param}`, and trailing `{rest...}`).
+func (t *Tree) Add(pattern string, page PageFactory, opts ...RouteOption) error {
+	if page == nil {
+		return fmt.Errorf("router: route %q has nil page factory", pattern)
+	}
+	var cfg routeConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	norm := normalizePath(pattern)
+	if err := t.insert(norm, routeRecord{
+		pattern: norm,
+		page:    page,
+		layouts: cfg.layouts,
+		guards:  cfg.guards,
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Redirect registers a redirect from one path pattern to a destination path.
+func (t *Tree) Redirect(from, to string) error {
+	if to == "" {
+		return fmt.Errorf("router: redirect %q has empty target", from)
+	}
+	norm := normalizePath(from)
+	return t.insert(norm, routeRecord{
+		pattern:    norm,
+		redirectTo: to,
+	})
+}
+
+// NotFound sets the fallback 404 component and optional wrapping layouts.
+func (t *Tree) NotFound(page PageFactory, layouts ...LayoutEntry) {
+	t.notFoundPage = page
+	t.notFoundLayouts = append([]LayoutEntry(nil), layouts...)
+}
+
+// Mount attaches all routes and redirects from sub under prefix, prepending opts' layouts and guards.
+func (t *Tree) Mount(prefix string, sub *Tree, opts ...RouteOption) error {
+	if sub == nil {
+		return fmt.Errorf("router: mount %q has nil sub-router", prefix)
+	}
+	var cfg routeConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	for _, rec := range sub.records {
+		joined := joinPaths(prefix, rec.pattern)
+		if rec.redirectTo != "" {
+			dest := rec.redirectTo
+			if strings.HasPrefix(dest, "/") && !strings.HasPrefix(dest, "//") {
+				// Keep absolute redirect targets as declared unless relative
+			}
+			if err := t.insert(joined, routeRecord{
+				pattern:    joined,
+				redirectTo: dest,
+			}); err != nil {
+				return err
+			}
+			continue
+		}
+		combinedLayouts := make([]LayoutEntry, 0, len(cfg.layouts)+len(rec.layouts))
+		combinedLayouts = append(combinedLayouts, cfg.layouts...)
+		combinedLayouts = append(combinedLayouts, rec.layouts...)
+		combinedGuards := make([]GuardFunc, 0, len(cfg.guards)+len(rec.guards))
+		combinedGuards = append(combinedGuards, cfg.guards...)
+		combinedGuards = append(combinedGuards, rec.guards...)
+		if err := t.insert(joined, routeRecord{
+			pattern: joined,
+			page:    rec.page,
+			layouts: combinedLayouts,
+			guards:  combinedGuards,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Tree) insert(pattern string, rec routeRecord) error {
+	segs := splitSegments(pattern)
+	cur := t.root
+	for i, seg := range segs {
+		if name, isCatchAll, ok := parseParamSegment(seg); ok {
+			if isCatchAll {
+				if i != len(segs)-1 {
+					return fmt.Errorf("router: catch-all segment %q must be the final segment in %q", seg, pattern)
+				}
+				if cur.catchAllChild == nil {
+					cur.catchAllChild = &node{staticChildren: make(map[string]*node)}
+					cur.catchAllName = name
+				} else if cur.catchAllName != name {
+					return fmt.Errorf("router: conflicting catch-all parameter names %q vs %q in %q", cur.catchAllName, name, pattern)
+				}
+				cur = cur.catchAllChild
+			} else {
+				if cur.paramChild == nil {
+					cur.paramChild = &node{staticChildren: make(map[string]*node)}
+					cur.paramName = name
+				} else if cur.paramName != name {
+					return fmt.Errorf("router: conflicting parameter names {%s} vs {%s} in %q", cur.paramName, name, pattern)
+				}
+				cur = cur.paramChild
+			}
+			continue
+		}
+
+		if cur.staticChildren == nil {
+			cur.staticChildren = make(map[string]*node)
+		}
+		next := cur.staticChildren[seg]
+		if next == nil {
+			next = &node{staticChildren: make(map[string]*node)}
+			cur.staticChildren[seg] = next
+		}
+		cur = next
+	}
+
+	if cur.hasRoute {
+		return fmt.Errorf("router: duplicate route %q", pattern)
+	}
+	cur.hasRoute = true
+	cur.pattern = rec.pattern
+	cur.page = rec.page
+	cur.layouts = rec.layouts
+	cur.guards = rec.guards
+	cur.redirectTo = rec.redirectTo
+	t.records = append(t.records, rec)
+	return nil
+}
+
+// Match resolves rawPath against the radix tree with precedence: static > {param} > {path...}.
+func (t *Tree) Match(rawPath string) MatchResult {
+	clean, _, _ := strings.Cut(rawPath, "?")
+	clean, _, _ = strings.Cut(clean, "#")
+	norm := normalizePath(clean)
+	segs := splitSegments(norm)
+	params := make(Params)
+
+	matched := matchNode(t.root, segs, 0, params)
+	if matched == nil || !matched.hasRoute {
+		return MatchResult{
+			Matched: false,
+			Page:    t.notFoundPage,
+			Layouts: t.notFoundLayouts,
+		}
+	}
+	return MatchResult{
+		Matched:    true,
+		Pattern:    matched.pattern,
+		Params:     params,
+		Page:       matched.page,
+		Layouts:    matched.layouts,
+		Guards:     matched.guards,
+		RedirectTo: matched.redirectTo,
+	}
+}
+
+func matchNode(cur *node, segs []string, idx int, params Params) *node {
+	if cur == nil {
+		return nil
+	}
+	if idx == len(segs) {
+		if cur.hasRoute {
+			return cur
+		}
+		// Match empty catch-all (e.g. "/docs" matching "/docs/{path...}")
+		if cur.catchAllChild != nil && cur.catchAllChild.hasRoute {
+			params[cur.catchAllName] = ""
+			return cur.catchAllChild
+		}
+		return nil
+	}
+
+	seg := segs[idx]
+	// 1. Static match
+	if next, ok := cur.staticChildren[seg]; ok {
+		if found := matchNode(next, segs, idx+1, params); found != nil {
+			return found
+		}
+	}
+	// 2. Single-segment parameter match
+	if cur.paramChild != nil {
+		params[cur.paramName] = seg
+		if found := matchNode(cur.paramChild, segs, idx+1, params); found != nil {
+			return found
+		}
+		delete(params, cur.paramName)
+	}
+	// 3. Catch-all wildcard match
+	if cur.catchAllChild != nil && cur.catchAllChild.hasRoute {
+		params[cur.catchAllName] = strings.Join(segs[idx:], "/")
+		return cur.catchAllChild
+	}
+	return nil
+}
+
+// RootComponent returns a live goxrt.Component rendering the matched route, layouts, guards, and redirects.
+func (t *Tree) RootComponent(ctx *goxrt.Context) goxrt.Component {
+	return &routerRootComponent{tree: t, ctx: ctx}
+}
+
+type routerRootComponent struct {
+	tree        *Tree
+	ctx         *goxrt.Context
+	lastRouteID string
+}
+
+func (r *routerRootComponent) Render(w io.Writer) error {
+	const maxRedirects = 8
+	var redirectedTo string
+	var res MatchResult
+
+	for hop := 0; hop < maxRedirects; hop++ {
+		res = r.tree.Match(r.ctx.CurrentPath())
+
+		if res.RedirectTo != "" {
+			nextPath, nextQuery := splitPathQuery(res.RedirectTo)
+			r.ctx.SetLocation(nextPath, nextQuery)
+			redirectedTo = res.RedirectTo
+			continue
+		}
+
+		if res.Matched && len(res.Guards) > 0 {
+			reqCtx := r.ctx.ReqCtx
+			if reqCtx == nil {
+				reqCtx = context.Background()
+			}
+			blocked := false
+			for _, g := range res.Guards {
+				if redir, ok := g(reqCtx); !ok {
+					if redir == "" {
+						redir = "/"
+					}
+					nextPath, nextQuery := splitPathQuery(redir)
+					r.ctx.SetLocation(nextPath, nextQuery)
+					redirectedTo = redir
+					blocked = true
+					break
+				}
+			}
+			if blocked {
+				continue
+			}
+		}
+		break
+	}
+
+	if redirectedTo != "" && r.ctx.OnNavigate != nil {
+		r.ctx.OnNavigate(redirectedTo, true)
+	}
+
+	activeLayouts := res.Layouts
+
+	if res.Matched && res.Page != nil {
+		sig := paramsSignature(res.Params)
+		routeID := res.Pattern + "|" + sig
+		if routeID != r.lastRouteID {
+			r.lastRouteID = routeID
+			r.ctx.SetTitle("")
+		}
+		layoutComps := r.mountLayouts(activeLayouts)
+		pageKey := "route:page:" + res.Pattern
+		if mounted, ok := r.ctx.TryMountChild(pageKey, sig, func() (goxrt.Component, bool) {
+			return res.Page(r.ctx, Use(r.ctx), res.Params)
+		}); ok && mounted != nil {
+			return r.renderChain(w, layoutComps, pageKey, mounted)
+		}
+	}
+
+	// Fallback 404
+	if r.lastRouteID != "__404__" {
+		r.lastRouteID = "__404__"
+		r.ctx.SetTitle("")
+	}
+	r.ctx.SetStatus(404)
+	if r.tree.notFoundPage != nil {
+		nfLayouts := r.mountLayouts(r.tree.notFoundLayouts)
+		nfKey := "route:notfound"
+		if mounted, ok := r.ctx.TryMountChild(nfKey, "", func() (goxrt.Component, bool) {
+			return r.tree.notFoundPage(r.ctx, Use(r.ctx), nil)
+		}); ok && mounted != nil {
+			return r.renderChain(w, nfLayouts, nfKey, mounted)
+		}
+	}
+
+	_, err := io.WriteString(w, "<div><h1>404 Not Found</h1></div>")
+	return err
+}
+
+func (r *routerRootComponent) mountLayouts(layouts []LayoutEntry) []goxrt.Component {
+	if len(layouts) == 0 {
+		return nil
+	}
+	comps := make([]goxrt.Component, 0, len(layouts))
+	for _, l := range layouts {
+		layoutKey := "route:layout:" + l.Key
+		mountedLayout := r.ctx.MountChild(layoutKey, "", func() goxrt.Component {
+			return l.Factory(r.ctx)
+		})
+		registerCompStyles(r.ctx, layoutKey, mountedLayout)
+		comps = append(comps, mountedLayout)
+	}
+	return comps
+}
+
+func (r *routerRootComponent) renderChain(w io.Writer, layoutComps []goxrt.Component, pageKey string, pageComp goxrt.Component) error {
+	registerCompStyles(r.ctx, pageKey, pageComp)
+	if len(layoutComps) == 0 {
+		return pageComp.Render(w)
+	}
+	chain := make([]goxrt.Component, 0, len(layoutComps)+1)
+	chain = append(chain, layoutComps...)
+	chain = append(chain, pageComp)
+
+	r.ctx.SetOutletChain(chain[1:])
+	return chain[0].Render(w)
+}
+
+func registerCompStyles(ctx *goxrt.Context, key string, comp goxrt.Component) {
+	if ctx == nil || comp == nil {
+		return
+	}
+	if styled, ok := comp.(goxrt.StyledComponent); ok {
+		if css := styled.Styles(); css != "" {
+			ctx.RegisterStyle("comp-css:"+key, css)
+		}
+	}
+}
+
+func paramsSignature(p Params) string {
+	if len(p) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(p))
+	for k := range p {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(p[k])
+	}
+	return b.String()
+}
+
+func normalizePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "/" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	for strings.Contains(p, "//") {
+		p = strings.ReplaceAll(p, "//", "/")
+	}
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	if p == "" {
+		return "/"
+	}
+	return p
+}
+
+func joinPaths(prefix, child string) string {
+	np := normalizePath(prefix)
+	nc := normalizePath(child)
+	if np == "/" {
+		return nc
+	}
+	if nc == "/" {
+		return np
+	}
+	return np + nc
+}
+
+func splitSegments(p string) []string {
+	if p == "/" || p == "" {
+		return nil
+	}
+	trimmed := strings.Trim(p, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+func parseParamSegment(seg string) (name string, isCatchAll bool, ok bool) {
+	if !strings.HasPrefix(seg, "{") || !strings.HasSuffix(seg, "}") {
+		return "", false, false
+	}
+	inner := strings.TrimSpace(seg[1 : len(seg)-1])
+	if inner == "" {
+		return "", false, false
+	}
+	if strings.HasSuffix(inner, "...") {
+		name = strings.TrimSpace(strings.TrimSuffix(inner, "..."))
+		return name, true, name != ""
+	}
+	return inner, false, true
+}
+
+func splitPathQuery(raw string) (string, string) {
+	if raw == "" {
+		return "/", ""
+	}
+	pathPart, queryPart, hasQ := strings.Cut(raw, "?")
+	if !hasQ {
+		queryPart = ""
+	}
+	return normalizePath(pathPart), queryPart
+}
+
+// ExtractPatternParams returns all parameter names declared in a route pattern (in order).
+func ExtractPatternParams(pattern string) []string {
+	var names []string
+	for _, seg := range splitSegments(normalizePath(pattern)) {
+		if name, _, ok := parseParamSegment(seg); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}

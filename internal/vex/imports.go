@@ -3,6 +3,7 @@ package vex
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -19,19 +20,29 @@ type resolvedGoxImport struct {
 func (c *compiler) emitImports() {
 	seen := make(map[string]bool)
 	c.buf.WriteString("import (\n")
-	if len(c.file.Components) > 0 {
+	if len(c.file.Components) > 0 || c.usesIO {
 		c.buf.WriteString("\t\"io\"\n")
-		seen["io"] = true
+		seen["io|io"] = true
 	}
 
 	if c.usesFmt {
 		c.buf.WriteString("\t\"fmt\"\n")
-		seen["fmt"] = true
+		seen["fmt|fmt"] = true
 	}
 
-	if len(c.file.Components) > 0 {
+	if c.usesStrconv {
+		c.buf.WriteString("\t\"strconv\"\n")
+		seen["strconv|strconv"] = true
+	}
+
+	if len(c.file.Components) > 0 || c.usesRuntime || len(c.file.Routes) > 0 {
 		fmt.Fprintf(&c.buf, "\tgoxrt %q\n", RuntimeImportPath)
-		seen[RuntimeImportPath] = true
+		seen["goxrt|"+RuntimeImportPath] = true
+	}
+
+	if (c.usesRouter || len(c.file.Routes) > 0) && c.routerImportAlias == "" {
+		fmt.Fprintf(&c.buf, "\tgoxrouter %q\n", RouterImportPath)
+		seen["goxrouter|"+RouterImportPath] = true
 	}
 
 	for _, imp := range c.resolvedImports {
@@ -49,10 +60,15 @@ func (c *compiler) emitImports() {
 
 	for _, imp := range c.file.GoImports {
 		resolvedPath := resolveBuiltinImport(imp.Path)
-		if seen[resolvedPath] {
+		aliasKey := imp.Alias
+		if aliasKey == "" {
+			aliasKey = path.Base(resolvedPath)
+		}
+		key := aliasKey + "|" + resolvedPath
+		if seen[key] {
 			continue
 		}
-		seen[resolvedPath] = true
+		seen[key] = true
 		if imp.Alias != "" {
 			fmt.Fprintf(&c.buf, "\t%s %q\n", imp.Alias, resolvedPath)
 		} else {
@@ -72,6 +88,8 @@ func ResolveBuiltinImport(path string) (string, bool) {
 		return "github.com/newoxanamerym/GoVex/pkg/runtime", true
 	case "govex/server", "govex/pkg/server", "gox/server", "gox/pkg/server":
 		return "github.com/newoxanamerym/GoVex/pkg/server", true
+	case "govex/router", "govex/pkg/router", "gox/router", "gox/pkg/router":
+		return "github.com/newoxanamerym/GoVex/pkg/router", true
 	default:
 		return path, false
 	}
@@ -144,7 +162,7 @@ func (c *compiler) validateAndResolveImports() error {
 			continue
 		}
 
-		modules := scanGoxModules(targetPath)
+		modules := scanGoxModules(targetPath, c.opts.ModFile)
 		if len(modules) == 0 {
 			errs = append(errs, diag.Diagnostic{
 				File:     c.diagFile(),
@@ -182,7 +200,7 @@ func (c *compiler) validateAndResolveImports() error {
 	return nil
 }
 
-// registerSameModuleComponents registers components in the current file and sibling .gox files in SourceDir.
+// registerSameModuleComponents registers components and routes in the current file and sibling .gox files in SourceDir.
 func (c *compiler) registerSameModuleComponents() {
 	sameModCtor := func(name string, exported bool) string {
 		if exported {
@@ -192,12 +210,23 @@ func (c *compiler) registerSameModuleComponents() {
 	}
 	for _, comp := range c.file.Components {
 		c.compSymbols[comp.Name] = sameModCtor(comp.Name, comp.Exported)
+		c.compParams[comp.Name] = comp.Params
+	}
+	for _, rb := range c.file.Routes {
+		if rb.Name != "" {
+			c.routeSymbols[rb.Name] = rb.Name
+		}
 	}
 	if c.opts.SourceDir != "" {
-		if mods := scanGoxModules(c.opts.SourceDir); len(mods) > 0 {
-			if sameMod, ok := mods[c.file.Module]; ok {
+		if mods := scanGoxModules(c.opts.SourceDir, c.opts.ModFile); len(mods) > 0 {
+			eff := EffectiveModuleName(c.opts.SourceFile, c.file.Module, c.opts.ModFile)
+			if sameMod, ok := mods[eff]; ok {
 				for compName, info := range sameMod.Components {
 					c.compSymbols[compName] = sameModCtor(compName, info.Exported)
+					c.compParams[compName] = info.Params
+				}
+				for rName := range sameMod.Routes {
+					c.routeSymbols[rName] = rName
 				}
 			}
 		}
@@ -207,6 +236,13 @@ func (c *compiler) registerSameModuleComponents() {
 // validateGoImports strictly reserves `import (...)` / `import "..."` for Go packages (rejects CSS & relative imports).
 func (c *compiler) validateGoImports(errs *diag.List) {
 	for _, goImp := range c.file.GoImports {
+		if resolveBuiltinImport(goImp.Path) == RouterImportPath {
+			alias := goImp.Alias
+			if alias == "" {
+				alias = "router"
+			}
+			c.routerImportAlias = alias
+		}
 		lower := strings.ToLower(goImp.Path)
 		if strings.HasSuffix(lower, ".css") {
 			*errs = append(*errs, diag.Diagnostic{
@@ -249,6 +285,9 @@ func (c *compiler) validateGoImportAliases(errs *diag.List) {
 
 // validateModuleAliasMatch checks if the current file resides in a mapped alias dir and its `mod` matches the alias (E030).
 func (c *compiler) validateModuleAliasMatch(errs *diag.List) {
+	if c.file.Module == "__app__" || c.file.Module == "__route__" {
+		return
+	}
 	if c.opts.SourceFile != "" && c.opts.ModFile.RootDir != "" {
 		if absSrcDir, err := filepath.Abs(filepath.Dir(c.opts.SourceFile)); err == nil {
 			for _, entry := range c.opts.ModFile.Entries {
@@ -350,17 +389,31 @@ func (c *compiler) resolveCSSImport(imp parser.GoxImport, targetPath string, err
 func (c *compiler) resolveNamedGoxImport(imp parser.GoxImport, modules map[string]*scannedGoxModule, errs *diag.List) {
 	for _, item := range imp.Items {
 		var foundMod string
+		var foundParams []parser.Param
+		var isRouteSymbol bool
 		var unexported *scannedComp
+		var unexportedRoute *scannedRoute
 		var unexportedMod string
 
 		for modName, modInfo := range modules {
 			if compInfo, ok := modInfo.Components[item.Name]; ok {
 				if compInfo.Exported {
 					foundMod = modName
+					foundParams = compInfo.Params
 					break
 				}
 				cp := compInfo
 				unexported = &cp
+				unexportedMod = modName
+			}
+			if routeInfo, ok := modInfo.Routes[item.Name]; ok {
+				if routeInfo.Exported {
+					foundMod = modName
+					isRouteSymbol = true
+					break
+				}
+				cp := routeInfo
+				unexportedRoute = &cp
 				unexportedMod = modName
 			}
 		}
@@ -371,6 +424,9 @@ func (c *compiler) resolveNamedGoxImport(imp parser.GoxImport, modules map[strin
 			if unexported != nil {
 				modLabel = unexportedMod
 				hints = append(hints, fmt.Sprintf("add \"export\" before \"component %s\" (%s:%d)", item.Name, filepath.Base(unexported.File), unexported.Line))
+			} else if unexportedRoute != nil {
+				modLabel = unexportedMod
+				hints = append(hints, fmt.Sprintf("add \"export\" before \"routes %s\" (%s:%d)", item.Name, filepath.Base(unexportedRoute.File), unexportedRoute.Line))
 			}
 			*errs = append(*errs, diag.Diagnostic{
 				File:     c.diagFile(),
@@ -392,7 +448,12 @@ func (c *compiler) resolveNamedGoxImport(imp parser.GoxImport, modules map[strin
 			if item.Alias != "" {
 				localName = item.Alias
 			}
-			c.compSymbols[localName] = foundMod + ".New" + item.Name
+			if isRouteSymbol {
+				c.routeSymbols[localName] = foundMod + "." + item.Name
+			} else {
+				c.compSymbols[localName] = foundMod + ".New" + item.Name
+				c.compParams[localName] = foundParams
+			}
 		}
 	}
 }
@@ -419,12 +480,20 @@ func (c *compiler) resolveNamespaceGoxImport(imp parser.GoxImport, targetPath st
 		}
 	}
 	if !hasAnyExport {
+		for _, rb := range modInfo.Routes {
+			if rb.Exported {
+				hasAnyExport = true
+				break
+			}
+		}
+	}
+	if !hasAnyExport {
 		*errs = append(*errs, diag.Diagnostic{
 			File:     c.diagFile(),
 			Line:     imp.Line,
 			Code:     "E031",
 			Severity: diag.Error,
-			Message:  fmt.Sprintf("module %q has no exported components", item.Name),
+			Message:  fmt.Sprintf("module %q has no exported components or routes", item.Name),
 		})
 		return
 	}

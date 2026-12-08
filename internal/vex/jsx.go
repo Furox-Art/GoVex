@@ -100,13 +100,25 @@ func (c *compiler) emitElement(w *bytes.Buffer, el *parser.ElementNode) error {
 	return nil
 }
 
-// emitChildComponent renders a child GoX component tag like `<Header title="..." />` or `<ui.Header ... />`.
-// If the component was imported via `from "..." use { Header }` or `from "..." use ui`, emits a real Go component call;
-// otherwise falls back to a semantic wrapper `<div data-gox-component="...">`.
+// emitChildComponent renders a child GoX component tag like `<Header title="..." />`, `<ui.Header ... />`,
+// or built-in `<router.Link>` / `<router.Outlet />` components.
 func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) error {
+	if c.routerImportAlias != "" {
+		if el.Tag == c.routerImportAlias+".Outlet" {
+			c.usesRouter = true
+			fmt.Fprintf(w, "\t\tif err := %s.NewOutlet(ctx).Render(w); err != nil { return err }\n", c.routerPkg())
+			return nil
+		}
+		if el.Tag == c.routerImportAlias+".Link" {
+			return c.emitRouterLink(w, el)
+		}
+	}
+
 	ctor := ""
+	var targetParams []parser.Param
 	if mapped, ok := c.compSymbols[el.Tag]; ok {
 		ctor = mapped
+		targetParams = c.compParams[el.Tag]
 	} else if dotIdx := strings.IndexByte(el.Tag, '.'); dotIdx != -1 {
 		ns := el.Tag[:dotIdx]
 		sym := el.Tag[dotIdx+1:]
@@ -127,6 +139,7 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 				}
 			}
 			ctor = ns + ".New" + sym
+			targetParams = compInfo.Params
 		}
 	}
 
@@ -134,6 +147,7 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 		c.childCounter++
 		c.usesFmt = true
 		var propArgs []string
+		attrByName := make(map[string]string)
 		keyExpr := ""
 		for _, attr := range el.Attrs {
 			if attr.Name == "key" {
@@ -144,20 +158,47 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 				}
 				continue
 			}
+			var expr string
 			switch attr.Kind {
 			case parser.AttrString:
-				propArgs = append(propArgs, fmt.Sprintf("%q", attr.Value))
+				expr = fmt.Sprintf("%q", attr.Value)
 			case parser.AttrExpr:
-				propArgs = append(propArgs, translateExpr(attr.Value))
+				expr = translateExpr(attr.Value)
 			case parser.AttrBool:
-				propArgs = append(propArgs, "true")
+				expr = "true"
 			}
+			propArgs = append(propArgs, expr)
+			attrByName[attr.Name] = expr
 		}
 		if keyExpr == "" {
 			w.WriteString("\t\t__childSeq++\n")
 			keyExpr = fmt.Sprintf("fmt.Sprintf(%q, __childSeq)", el.Tag+":#%d")
 		}
-		allArgs := append([]string{"ctx"}, propArgs...)
+		allArgs := []string{"ctx"}
+		if len(targetParams) > 0 {
+			propIdx := 0
+			for _, p := range targetParams {
+				if isNavParamType(p.Type) {
+					if explicit, ok := attrByName[p.Name]; ok {
+						allArgs = append(allArgs, explicit)
+						propIdx++
+					} else {
+						c.usesRouter = true
+						allArgs = append(allArgs, c.routerPkg()+".Use(ctx)")
+					}
+					continue
+				}
+				if explicit, ok := attrByName[p.Name]; ok {
+					allArgs = append(allArgs, explicit)
+					propIdx++
+				} else if propIdx < len(propArgs) {
+					allArgs = append(allArgs, propArgs[propIdx])
+					propIdx++
+				}
+			}
+		} else {
+			allArgs = append(allArgs, propArgs...)
+		}
 		sigExpr := "goxrt.PropsSig(" + strings.Join(propArgs, ", ") + ")"
 		fmt.Fprintf(w, "\t\tif err := ctx.MountChild(%s, %s, func() goxrt.Component { return %s(%s) }).Render(w); err != nil { return err }\n",
 			keyExpr, sigExpr, ctor, strings.Join(allArgs, ", "))

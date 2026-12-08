@@ -46,18 +46,24 @@ type childEntry struct {
 	seen     bool
 }
 
-// Context holds per-instance reactivity, event dispatch, child reconciliation, and @js bridge hooks.
+// Context holds per-instance reactivity, event dispatch, child reconciliation, routing, and @js bridge hooks.
 type Context struct {
-	ReqCtx   context.Context // HTTP/WebSocket request context (carries auth middleware values and cancellation)
-	Bridge   JSBridge
-	OnDirty  func()
-	Handlers map[string]func(args []any)
-	Binders  map[string]func(val string)
+	ReqCtx     context.Context // HTTP/WebSocket request context (carries auth middleware values and cancellation)
+	Bridge     JSBridge
+	OnDirty    func()
+	OnNavigate func(target string, replace bool)
+	Handlers   map[string]func(args []any)
+	Binders    map[string]func(val string)
+	Path       string
+	RawQuery   string
+	Status     int
+	PageTitle  string
 
-	mu         sync.Mutex
-	children   map[string]*childEntry
-	styleRules map[string]string
-	styleOrder []string
+	mu          sync.Mutex
+	children    map[string]*childEntry
+	styleRules  map[string]string
+	styleOrder  []string
+	outletStack []Component
 }
 
 // NewContext creates a new component runtime context.
@@ -84,6 +90,8 @@ func (c *Context) BeginRender() {
 	c.Handlers = make(map[string]func(args []any))
 	c.styleRules = make(map[string]string)
 	c.styleOrder = nil
+	c.Status = 0
+	c.outletStack = nil
 }
 
 // EndRender prunes child component instances that were not rendered in the latest pass (prevents memory leaks).
@@ -104,6 +112,14 @@ func (c *Context) EndRender() {
 // If an instance already exists at `key` with the same `propsSig`, it is reused (preserving local state
 // and avoiding redundant re-initialization). Otherwise a fresh instance is created via factory.
 func (c *Context) MountChild(key, propsSig string, factory func() Component) Component {
+	comp, _ := c.TryMountChild(key, propsSig, func() (Component, bool) {
+		return factory(), true
+	})
+	return comp
+}
+
+// TryMountChild reconciles a child component like MountChild, allowing factory to signal invalid params/props (ok=false).
+func (c *Context) TryMountChild(key, propsSig string, factory func() (Component, bool)) (Component, bool) {
 	if c == nil {
 		return factory()
 	}
@@ -115,11 +131,14 @@ func (c *Context) MountChild(key, propsSig string, factory func() Component) Com
 		entry.seen = true
 		comp := entry.comp
 		c.mu.Unlock()
-		return comp
+		return comp, true
 	}
 	c.mu.Unlock()
 
-	comp := factory()
+	comp, ok := factory()
+	if !ok || comp == nil {
+		return nil, false
+	}
 
 	c.mu.Lock()
 	c.children[key] = &childEntry{
@@ -128,7 +147,7 @@ func (c *Context) MountChild(key, propsSig string, factory func() Component) Com
 		seen:     true,
 	}
 	c.mu.Unlock()
-	return comp
+	return comp, true
 }
 
 // ChildCount returns the number of currently mounted child component instances (for metrics/tests).
@@ -192,6 +211,152 @@ func (c *Context) MarkDirty() {
 	if c != nil && c.OnDirty != nil {
 		c.OnDirty()
 	}
+}
+
+// SetTitle sets the active document title for the current render pass.
+// Because rendering is top-down, the deepest / last call wins deterministically.
+func (c *Context) SetTitle(title string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.PageTitle = title
+	c.mu.Unlock()
+}
+
+// CurrentTitle returns the document title recorded during the latest render pass.
+func (c *Context) CurrentTitle() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.PageTitle
+}
+
+// SetStatus sets the HTTP status code for the current render pass (e.g. 404).
+func (c *Context) SetStatus(code int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.Status = code
+	c.mu.Unlock()
+}
+
+// CurrentStatus returns the HTTP status code for the current render pass (defaults to 200).
+func (c *Context) CurrentStatus() int {
+	if c == nil {
+		return 200
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Status == 0 {
+		return 200
+	}
+	return c.Status
+}
+
+// SetOutletChain stores the sequence of nested components (sub-layouts followed by leaf page)
+// to be consumed sequentially by RenderOutlet calls.
+func (c *Context) SetOutletChain(chain []Component) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.outletStack = append([]Component(nil), chain...)
+	c.mu.Unlock()
+}
+
+// RenderOutlet pops and renders the next nested layout or page component in the outlet chain.
+func (c *Context) RenderOutlet(w io.Writer) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	if len(c.outletStack) == 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	next := c.outletStack[0]
+	c.outletStack = c.outletStack[1:]
+	c.mu.Unlock()
+	if next == nil {
+		return nil
+	}
+	return next.Render(w)
+}
+
+// SetLocation updates the active route path and raw query string on ctx.
+func (c *Context) SetLocation(pathPart, queryPart string) {
+	if c == nil {
+		return
+	}
+	if pathPart == "" {
+		pathPart = "/"
+	}
+	c.mu.Lock()
+	c.Path = pathPart
+	c.RawQuery = queryPart
+	c.mu.Unlock()
+}
+
+// CurrentPath returns the active route path (defaults to "/").
+func (c *Context) CurrentPath() string {
+	if c == nil {
+		return "/"
+	}
+	c.mu.Lock()
+	p := c.Path
+	c.mu.Unlock()
+	if p == "" {
+		return "/"
+	}
+	return p
+}
+
+// CurrentRawQuery returns the active raw URL query string.
+func (c *Context) CurrentRawQuery() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	q := c.RawQuery
+	c.mu.Unlock()
+	return q
+}
+
+// Navigate updates the active route path/query and triggers a re-render (or delegates to OnNavigate).
+func (c *Context) Navigate(target string, replace bool) {
+	if c == nil {
+		return
+	}
+	if c.OnNavigate != nil {
+		c.OnNavigate(target, replace)
+		return
+	}
+	pathPart, queryPart := splitPathAndQuery(target)
+	c.mu.Lock()
+	c.Path = pathPart
+	c.RawQuery = queryPart
+	c.mu.Unlock()
+	c.MarkDirty()
+}
+
+func splitPathAndQuery(raw string) (string, string) {
+	if raw == "" {
+		return "/", ""
+	}
+	pathPart, queryPart, hasQ := strings.Cut(raw, "?")
+	if pathPart == "" {
+		pathPart = "/"
+	} else if !strings.HasPrefix(pathPart, "/") {
+		pathPart = "/" + pathPart
+	}
+	if !hasQ {
+		queryPart = ""
+	}
+	return pathPart, queryPart
 }
 
 // ExecJS dispatches a fire-and-forget @js(...) call to the client browser.

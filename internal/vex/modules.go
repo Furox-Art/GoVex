@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/newoxanamerym/GoVex/internal/modfile"
 	"github.com/newoxanamerym/GoVex/internal/parser"
@@ -11,13 +12,76 @@ import (
 
 type scannedComp struct {
 	Exported bool
+	Params   []parser.Param
+	File     string
+	Line     int
+}
+
+type scannedRoute struct {
+	Exported bool
 	File     string
 	Line     int
 }
 
 type scannedGoxModule struct {
 	Name       string
+	Effective  string
 	Components map[string]scannedComp
+	Routes     map[string]scannedRoute
+}
+
+// EffectiveModuleName resolves the Go package name for a GoX file.
+// Files declaring `mod __route__` derive their package name from their matching _mod.gox alias
+// (or parent directory name) so multiple modular routers never collide.
+func EffectiveModuleName(srcPath, declaredMod string, mf *modfile.ModFile) string {
+	if declaredMod != "__route__" {
+		return declaredMod
+	}
+	if mf != nil && srcPath != "" {
+		if absDir, err := filepath.Abs(filepath.Dir(srcPath)); err == nil {
+			absFile, _ := filepath.Abs(srcPath)
+			for _, entry := range mf.Entries {
+				if entry.Alias == "root" {
+					continue
+				}
+				target, err := mf.Resolve(entry.Alias)
+				if err != nil {
+					continue
+				}
+				if absTarget, err := filepath.Abs(target); err == nil {
+					if absTarget == absDir || (absFile != "" && absTarget == absFile) {
+						return sanitizeGoIdent(entry.Alias)
+					}
+				}
+			}
+		}
+	}
+	if srcPath != "" {
+		base := filepath.Base(filepath.Dir(srcPath))
+		if s := sanitizeGoIdent(base); s != "" {
+			return s
+		}
+	}
+	return "routes"
+}
+
+func sanitizeGoIdent(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if unicode.IsLetter(r) || r == '_' || (i > 0 && unicode.IsDigit(r)) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "mod"
+	}
+	if unicode.IsDigit(rune(out[0])) {
+		return "m_" + out
+	}
+	return out
 }
 
 // detectImportCycle performs a DFS over GoX module imports starting from rootFile.
@@ -133,7 +197,11 @@ func detectImportCycle(rootFile *parser.File, mf *modfile.ModFile) []string {
 }
 
 // scanGoxModules scans a directory (or single .gox file) and returns map[modName]*scannedGoxModule.
-func scanGoxModules(targetPath string) map[string]*scannedGoxModule {
+func scanGoxModules(targetPath string, mf ...*modfile.ModFile) map[string]*scannedGoxModule {
+	var modFile *modfile.ModFile
+	if len(mf) > 0 {
+		modFile = mf[0]
+	}
 	result := make(map[string]*scannedGoxModule)
 	addFile := func(filePath string) {
 		data, err := os.ReadFile(filePath)
@@ -144,19 +212,33 @@ func scanGoxModules(targetPath string) map[string]*scannedGoxModule {
 		if err != nil || f.Module == "" {
 			return
 		}
-		mod := result[f.Module]
+		effName := EffectiveModuleName(filePath, f.Module, modFile)
+		mod := result[effName]
 		if mod == nil {
 			mod = &scannedGoxModule{
 				Name:       f.Module,
+				Effective:  effName,
 				Components: make(map[string]scannedComp),
+				Routes:     make(map[string]scannedRoute),
 			}
-			result[f.Module] = mod
+			result[effName] = mod
 		}
 		for _, comp := range f.Components {
 			mod.Components[comp.Name] = scannedComp{
 				Exported: comp.Exported,
+				Params:   comp.Params,
 				File:     filePath,
 				Line:     comp.Line,
+			}
+		}
+		for _, rb := range f.Routes {
+			if rb.Name == "" {
+				continue
+			}
+			mod.Routes[rb.Name] = scannedRoute{
+				Exported: rb.Exported,
+				File:     filePath,
+				Line:     rb.Line,
 			}
 		}
 	}
