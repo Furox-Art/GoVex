@@ -1,0 +1,112 @@
+mod pages
+
+import (
+    "strings"
+    "govex/router"
+    "govex/styles"
+    "fmt"
+)
+
+export component ProjectList(nav *router.Nav) {
+    nav.SetTitle("Projects")
+
+    cardStyle := styles.Style{
+        Padding: "24px",
+        Radius:  "12px",
+        Bg:      "rgba(255,255,255,.82)",
+        Dark:    &styles.Style{Bg: "rgba(31,38,32,.9)"},
+    }
+    listStyle := styles.Col("10px")
+    rowStyle := styles.Style{
+        Display:        "flex",
+        JustifyContent: "space-between",
+        AlignItems:     "center",
+        Padding:        "14px 16px",
+        Radius:         "8px",
+        Bg:             "rgba(49,90,59,.06)",
+        Dark:           &styles.Style{Bg: "rgba(255,255,255,.05)"},
+    }
+
+    return (
+        <section style={cardStyle}>
+            <div style={styles.Style{Display: "flex", JustifyContent: "space-between", AlignItems: "center", Margin: "0 0 16px"}}>
+                <h1 style={styles.Style{Margin: "0", FontFamily: "Georgia, serif"}}>Projects</h1>
+                <router.Link to="/projects/new">+ New project</router.Link>
+            </div>
+            <div style={listStyle}>
+                <div style={rowStyle}>
+                    <span><strong>Field Notes</strong> (slug: <code>field-notes</code>)</span>
+                    <router.Link to="/projects/field-notes">Open</router.Link>
+                </div>
+                <div style={rowStyle}>
+                    <span><strong>Common Ground</strong> (slug: <code>common-ground</code>)</span>
+                    <router.Link to="/projects/common-ground">Open</router.Link>
+                </div>
+                <div style={rowStyle}>
+                    <span><strong>Northbank</strong> (slug: <code>northbank</code>)</span>
+                    <router.Link to="/projects/northbank">Open</router.Link>
+                </div>
+            </div>
+        </section>
+    )
+}
+
+export component ProjectNew(nav *router.Nav) {
+    nav.SetTitle("New Project")
+    state slug = nav.Query("slug")
+    if slug != "" {
+        nav.Replace("/projects/" + slug)
+    }
+
+    create := func() {
+        clean := strings.TrimSpace(slug)
+        if clean == "" {
+            clean = "untitled"
+        }
+        nav.Go("/projects/" + clean)
+    }
+
+    return (
+        <section style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
+            <h1>Create Project</h1>
+            <div style={styles.Style{Display: "flex", FlexWrap: "wrap", Gap: "10px", AlignItems: "center"}}>
+                <input type="text" placeholder="e.g. aurora" bind={slug} style={styles.Style{Padding: "9px 12px", Radius: "6px", Border: "1px solid #bbb"}} />
+                <button type="button" onClick={create}>Create &amp; Navigate</button>
+                <router.Link to="/projects">Cancel</router.Link>
+            </div>
+        </section>
+    )
+}
+
+export component ProjectDetail(nav *router.Nav, id string) {
+    nav.SetTitle("Project " + id)
+    state starred = false
+
+    actionsStyle := styles.Style{Display: "flex", FlexWrap: "wrap", Gap: "12px", AlignItems: "center", Margin: "16px 0 0"}
+
+    return (
+        <section style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
+            <h1>Project: {id}</h1>
+            <p>Route parameter <code>id</code> matched by radix tree and passed with compile-time type checking.</p>
+            <div style={actionsStyle}>
+                <button type="button" onClick={() => starred = !starred}>
+                    {starred ? "Starred ★" : "Star ☆"}
+                </button>
+                <router.Link to={"/projects/" + id + "/edit"}>Edit route</router.Link>
+                <button type="button" onClick={() => nav.Go("/projects")}>Back to list (nav.Go)</button>
+            </div>
+        </section>
+    )
+}
+
+export component ProjectEdit(nav *router.Nav, id string) {
+    nav.SetTitle("Edit " + id)
+
+    return (
+        <section style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
+            <h1>Editing {id}</h1>
+            <p>Matched <code>/projects/&#123;id&#125;/edit</code>.</p>
+            <router.Link to={"/projects/" + id}>Back to detail</router.Link>
+        </section>
+    )
+}

@@ -15,8 +15,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	goxrouter "github.com/newoxanamerym/GoVex/pkg/router"
 	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
 )
 
@@ -473,4 +475,128 @@ func TestAuthMiddlewareRequestContextPropagation(t *testing.T) {
 	if !strings.Contains(msg.HTML, "user:alice") {
 		t.Fatalf("expected WebSocket patch to render user:alice, got: %+v", msg)
 	}
+}
+
+type staticTextComp struct {
+	html string
+}
+
+func (c *staticTextComp) Render(w io.Writer) error {
+	_, err := io.WriteString(w, c.html)
+	return err
+}
+
+func TestRouterSSRStaticAndWSNavigation(t *testing.T) {
+	tree := goxrouter.NewTree()
+	var shellMounts atomic.Int32
+
+	layout := goxrouter.LayoutEntry{
+		Key: "Shell",
+		Factory: func(ctx *goxrt.Context) goxrt.Component {
+			id := shellMounts.Add(1)
+			return routerLayoutTestComp{ctx: ctx, mountNum: int(id)}
+		},
+	}
+
+	_ = tree.Add("/", func(_ *goxrt.Context, nav *goxrouter.Nav, _ goxrouter.Params) (goxrt.Component, bool) {
+		return &staticTextComp{html: fmt.Sprintf("<p>home:%s</p>", nav.Path())}, true
+	}, goxrouter.WithLayouts(layout))
+
+	_ = tree.Add("/projects/{id}", func(_ *goxrt.Context, nav *goxrouter.Nav, p goxrouter.Params) (goxrt.Component, bool) {
+		nav.SetTitle("Project " + p["id"])
+		nav.Context().RegisterHandler("go_home", func(_ []any) {
+			nav.Go("/")
+		})
+		return &staticTextComp{html: fmt.Sprintf(`<p>project:%s</p><button data-gox-on-click="go_home">Home</button>`, p["id"])}, true
+	}, goxrouter.WithLayouts(layout))
+
+	_ = tree.Redirect("/old", "/")
+	tree.NotFound(func(_ *goxrt.Context, nav *goxrouter.Nav, _ goxrouter.Params) (goxrt.Component, bool) {
+		nav.SetTitle("Not Found")
+		return &staticTextComp{html: "<p>custom-404</p>"}, true
+	}, layout)
+
+	app := NewWithRouter("GoVex Studio", tree)
+	app.Lang = "en"
+	app.TitleTemplate = "%s | GoVex Studio"
+	app.HeadHTML = `<link rel="icon" href="/favicon.svg" />`
+	app.StaticFS = fstest.MapFS{
+		"favicon.svg": &fstest.MapFile{Data: []byte(`<svg></svg>`)},
+	}
+
+	// 1. SSR static file serving
+	recStatic := httptest.NewRecorder()
+	app.ServeHTTP(recStatic, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+	if recStatic.Code != http.StatusOK || !strings.Contains(recStatic.Body.String(), "<svg></svg>") {
+		t.Fatalf("static asset /favicon.svg failed: status=%d body=%s", recStatic.Code, recStatic.Body.String())
+	}
+
+	// 2. SSR parameterized route with TitleTemplate, Lang, HeadHTML
+	recProj := httptest.NewRecorder()
+	app.ServeHTTP(recProj, httptest.NewRequest(http.MethodGet, "/projects/42", nil))
+	if recProj.Code != http.StatusOK {
+		t.Fatalf("GET /projects/42 status = %d, want 200", recProj.Code)
+	}
+	body := recProj.Body.String()
+	for _, want := range []string{`<html lang="en">`, `<title>Project 42 | GoVex Studio</title>`, `<link rel="icon" href="/favicon.svg" />`, `project:42`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in SSR HTML, got:\n%s", want, body)
+		}
+	}
+
+	// 3. SSR redirect & 404
+	recRedir := httptest.NewRecorder()
+	app.ServeHTTP(recRedir, httptest.NewRequest(http.MethodGet, "/old", nil))
+	if recRedir.Code != http.StatusFound || recRedir.Header().Get("Location") != "/" {
+		t.Fatalf("expected 302 -> /, got status=%d loc=%q", recRedir.Code, recRedir.Header().Get("Location"))
+	}
+
+	rec404 := httptest.NewRecorder()
+	app.ServeHTTP(rec404, httptest.NewRequest(http.MethodGet, "/nope", nil))
+	if rec404.Code != http.StatusNotFound || !strings.Contains(rec404.Body.String(), "custom-404") {
+		t.Fatalf("expected 404 with custom-404, got status=%d body=%s", rec404.Code, rec404.Body.String())
+	}
+
+	// 4. Live WS SPA navigation preserves layout mount and supports programmatic nav.Go
+	shellMounts.Store(0)
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+	conn, br := dialTestWS(t, ts.URL)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	initMsg := readTestWSMessage(t, br)
+	if !strings.Contains(initMsg.HTML, "home:/") || !strings.Contains(initMsg.HTML, `shell="1"`) {
+		t.Fatalf("unexpected WS init patch: %+v", initMsg)
+	}
+
+	// Client-initiated navigate to /projects/alpha
+	sendTestWSMessage(t, conn, clientMessage{Type: "navigate", Path: "/projects/alpha"})
+	navMsg := readTestWSMessage(t, br)
+	if !strings.Contains(navMsg.HTML, "project:alpha") || !strings.Contains(navMsg.HTML, `shell="1"`) || navMsg.Title != "Project alpha | GoVex Studio" {
+		t.Fatalf("unexpected WS navigate patch: %+v", navMsg)
+	}
+
+	// Server-initiated programmatic nav.Go("/") resets document title to base title & sends url="/"
+	sendTestWSMessage(t, conn, clientMessage{Type: "event", ID: "go_home", Binds: map[string]string{}})
+	backMsg := readTestWSMessage(t, br)
+	if !strings.Contains(backMsg.HTML, "home:/") || backMsg.URL != "/" || backMsg.Title != "GoVex Studio" {
+		t.Fatalf("unexpected programmatic nav.Go patch: %+v", backMsg)
+	}
+}
+
+type routerLayoutTestComp struct {
+	ctx      *goxrt.Context
+	mountNum int
+}
+
+func (c routerLayoutTestComp) Render(w io.Writer) error {
+	if _, err := fmt.Fprintf(w, `<div shell="%d">`, c.mountNum); err != nil {
+		return err
+	}
+	if err := goxrouter.NewOutlet(c.ctx).Render(w); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "</div>")
+	return err
 }

@@ -1,0 +1,38 @@
+mod pages
+
+import (
+    "govex/router"
+    "govex/styles"
+)
+
+export component About(nav *router.Nav) {
+    nav.SetTitle("About")
+
+    guardStatus := nav.Query("guard")
+    boxStyle := styles.Style{
+        Padding: "28px",
+        Radius:  "12px",
+        Border:  "1px solid rgba(255,255,255,.72)",
+        Bg:      "rgba(255,255,255,.82)",
+        Dark:    &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "rgba(31,38,32,.9)"},
+    }
+    noticeStyle := styles.Style{
+        Padding: "12px 16px",
+        Radius:  "8px",
+        Margin:  "12px 0",
+        Bg:      "rgba(217,119,6,.12)",
+        Color:   "#92400e",
+        Dark:    &styles.Style{Bg: "rgba(251,191,36,.12)", Color: "#fcd34d"},
+    }
+
+    return (
+        <section style={boxStyle}>
+            <h1 style={styles.Style{Margin: "0 0 10px", FontFamily: "Georgia, serif"}}>About GoVex Studio</h1>
+            @go(if guardStatus == "blocked" {
+                <div style={noticeStyle}>Redirected by <code>auth.RequireAdmin</code> guard because admin access is currently disabled.</div>
+            })
+            <p>Notice the footer counter in <code>Main</code> stays intact as you navigate across pages, and links trigger instant WebSocket DOM morphing.</p>
+            <router.Link to="/">Back to Home</router.Link>
+        </section>
+    )
+}

@@ -8,6 +8,8 @@
   "repository": {
     "go-zone": {
       "patterns": [
+        { "include": "#app-block" },
+        { "include": "#routes-block" },
         { "include": "#gox-directives" },
         { "include": "#style-block" },
         { "include": "#js-bridge" },
@@ -15,6 +17,148 @@
         { "include": "#jsx-inline-in-go" },
         { "include": "#go-braces" },
         { "include": "source.go" }
+      ]
+    },
+    "app-block": {
+      "begin": "\\b(app)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.function.go" },
+        "2": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.go",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.go",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "meta.embedded.html.gox",
+          "begin": "\\b(head)\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "keyword.function.go" },
+            "2": { "name": "punctuation.section.parens.begin.gox" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.parens.end.gox" }
+          },
+          "patterns": [
+            { "include": "#html-zone" }
+          ]
+        },
+        {
+          "match": "\\b(lang|title|titleTemplate|src|static)\\b(?=\\s*=)",
+          "captures": {
+            "1": { "name": "variable.other.constant.gox" }
+          }
+        },
+        {
+          "name": "string.quoted.double.go",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.go",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "routes-block": {
+      "begin": "(?:\\b(export)\\s+)?\\b(routes)(?:\\s+([A-Z][a-zA-Z0-9_]*))?\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.export.gox" },
+        "2": { "name": "keyword.function.go" },
+        "3": { "name": "entity.name.function.go" },
+        "4": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.other.bracket.curly.go" }
+      },
+      "patterns": [
+        { "include": "#routes-inner" }
+      ]
+    },
+    "routes-inner": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.go",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.go",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.other.bracket.curly.go" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.other.bracket.curly.go" }
+          },
+          "patterns": [
+            { "include": "#routes-inner" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.go",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "match": "(\\{)([a-zA-Z_][a-zA-Z0-9_]*)(\\.\\.\\.)?(\\})",
+              "captures": {
+                "1": { "name": "punctuation.definition.template-expression.begin.gox" },
+                "2": { "name": "variable.other.constant.gox" },
+                "3": { "name": "keyword.operator.ellipsis.go" },
+                "4": { "name": "punctuation.definition.template-expression.end.gox" }
+              }
+            },
+            {
+              "name": "constant.character.escape.go",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "keyword.operator.arrow.gox",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.control.go",
+          "match": "\\b(layout|guard)\\b"
+        },
+        {
+          "name": "constant.language.go",
+          "match": "\\b_\\b"
+        },
+        {
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(\\.)([A-Z][a-zA-Z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "entity.name.namespace.go" },
+            "2": { "name": "punctuation.other.period.go" },
+            "3": { "name": "entity.name.function.go" }
+          }
+        },
+        {
+          "match": "\\b([A-Z][a-zA-Z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "support.class.component.gox" }
+          }
+        }
       ]
     },
     "go-braces": {
@@ -90,6 +234,29 @@
       "patterns": [
         {
           "name": "meta.embedded.html.gox",
+          "begin": "(<)([a-z][a-zA-Z0-9_]*)(\\.)([A-Z][a-zA-Z0-9_]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.namespace.go" },
+            "3": { "name": "punctuation.other.period.go" },
+            "4": { "name": "support.class.component.gox" }
+          },
+          "end": "/>|(</)(\\2)(\\.)(\\4)(>)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.html" },
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.namespace.go" },
+            "3": { "name": "punctuation.other.period.go" },
+            "4": { "name": "support.class.component.gox" },
+            "5": { "name": "punctuation.definition.tag.end.html" }
+          },
+          "patterns": [
+            { "include": "#html-zone" },
+            { "include": "#jsx-attributes" }
+          ]
+        },
+        {
+          "name": "meta.embedded.html.gox",
           "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
           "beginCaptures": {
             "1": { "name": "punctuation.definition.tag.begin.html" },
@@ -145,6 +312,17 @@
       "patterns": [
         {
           "name": "meta.tag.component.close.gox",
+          "match": "(</)([a-z][a-zA-Z0-9_]*)(\\.)([A-Z][a-zA-Z0-9_]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.namespace.go" },
+            "3": { "name": "punctuation.other.period.go" },
+            "4": { "name": "support.class.component.gox" },
+            "5": { "name": "punctuation.definition.tag.end.html" }
+          }
+        },
+        {
+          "name": "meta.tag.component.close.gox",
           "match": "(</)([A-Z][a-zA-Z0-9_.-]*)(>)",
           "captures": {
             "1": { "name": "punctuation.definition.tag.begin.html" },
@@ -165,6 +343,23 @@
     },
     "jsx-open-tag": {
       "patterns": [
+        {
+          "name": "meta.tag.component.open.gox",
+          "begin": "(<)([a-z][a-zA-Z0-9_]*)(\\.)([A-Z][a-zA-Z0-9_]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.namespace.go" },
+            "3": { "name": "punctuation.other.period.go" },
+            "4": { "name": "support.class.component.gox" }
+          },
+          "end": "/?>",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.html" }
+          },
+          "patterns": [
+            { "include": "#jsx-attributes" }
+          ]
+        },
         {
           "name": "meta.tag.component.open.gox",
           "begin": "(<)([A-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",

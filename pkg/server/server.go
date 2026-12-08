@@ -7,15 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	goxrouter "github.com/newoxanamerym/GoVex/pkg/router"
 	goxrt "github.com/newoxanamerym/GoVex/pkg/runtime"
 )
 
@@ -27,26 +32,67 @@ type ComponentFactory func(ctx *goxrt.Context) goxrt.Component
 
 // App serves a GoX application over HTTP (SSR) + WebSocket (live updates & @js bridge).
 type App struct {
-	Title       string
-	Styles      string
-	Factory     ComponentFactory
-	DevMode     bool
-	CheckOrigin func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
-	mux         *http.ServeMux
+	Title         string
+	TitleTemplate string
+	Lang          string
+	HeadHTML      string
+	Styles        string
+	StaticDir     string
+	StaticFS      fs.FS
+	Factory       ComponentFactory
+	Router        *goxrouter.Tree
+	DevMode       bool
+	CheckOrigin   func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	mux           *http.ServeMux
 }
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
 func New(title string, factory ComponentFactory) *App {
 	app := &App{
 		Title:   title,
+		Lang:    "en",
 		Factory: factory,
 		DevMode: os.Getenv("GOX_DEV") == "1",
 		mux:     http.NewServeMux(),
 	}
-	app.mux.HandleFunc("/", app.handleIndex)
-	app.mux.HandleFunc("/_gox/client.js", app.handleClientJS)
-	app.mux.HandleFunc("/_gox/ws", app.handleWS)
+	app.initRoutes()
 	return app
+}
+
+// NewWithRouter creates a new GoX HTTP/WebSocket server backed by a radix-tree router.
+func NewWithRouter(title string, tree *goxrouter.Tree) *App {
+	app := &App{
+		Title:   title,
+		Lang:    "en",
+		Router:  tree,
+		DevMode: os.Getenv("GOX_DEV") == "1",
+		mux:     http.NewServeMux(),
+	}
+	app.initRoutes()
+	return app
+}
+
+func (a *App) initRoutes() {
+	a.mux.HandleFunc("/", a.handleIndex)
+	a.mux.HandleFunc("/_gox/client.js", a.handleClientJS)
+	a.mux.HandleFunc("/_gox/ws", a.handleWS)
+}
+
+func (a *App) formatTitle(pageTitle string) string {
+	if pageTitle != "" {
+		if a.TitleTemplate != "" && strings.Contains(a.TitleTemplate, "%s") {
+			return strings.ReplaceAll(a.TitleTemplate, "%s", pageTitle)
+		}
+		return pageTitle
+	}
+	return a.Title
+}
+
+func (a *App) docLang() string {
+	if strings.TrimSpace(a.Lang) == "" {
+		return "en"
+	}
+	return a.Lang
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -73,15 +119,79 @@ func (a *App) handleClientJS(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(clientJS)
 }
 
+func (a *App) tryServeStatic(w http.ResponseWriter, r *http.Request) bool {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.URL.Path == "/" {
+		return false
+	}
+	if a.StaticFS == nil && a.StaticDir == "" {
+		return false
+	}
+	cleaned := path.Clean("/" + r.URL.Path)
+	rel := strings.TrimPrefix(cleaned, "/")
+	if rel == "" || rel == "." {
+		return false
+	}
+
+	serveDisk := func() bool {
+		if a.StaticDir == "" {
+			return false
+		}
+		base := filepath.Clean(a.StaticDir)
+		full := filepath.Join(base, filepath.FromSlash(rel))
+		if full == base || strings.HasPrefix(full, base+string(filepath.Separator)) {
+			if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
+				http.ServeFile(w, r, full)
+				return true
+			}
+		}
+		return false
+	}
+
+	if a.DevMode && serveDisk() {
+		return true
+	}
+	if a.StaticFS != nil {
+		if info, err := fs.Stat(a.StaticFS, rel); err == nil && !info.IsDir() {
+			http.ServeFileFS(w, r, a.StaticFS, rel)
+			return true
+		}
+	}
+	return serveDisk()
+}
+
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
+	if a.tryServeStatic(w, r) {
 		return
 	}
 
 	ctx := goxrt.NewContext()
 	ctx.ReqCtx = r.Context()
-	comp := a.Factory(ctx)
+	ctx.SetLocation(r.URL.Path, r.URL.RawQuery)
+
+	var comp goxrt.Component
+	if a.Router != nil {
+		match := a.Router.Match(r.URL.Path)
+		if match.RedirectTo != "" {
+			http.Redirect(w, r, match.RedirectTo, http.StatusFound)
+			return
+		}
+		for _, g := range match.Guards {
+			if redir, ok := g(r.Context()); !ok {
+				if redir == "" {
+					redir = "/"
+				}
+				http.Redirect(w, r, redir, http.StatusFound)
+				return
+			}
+		}
+		comp = a.Router.RootComponent(ctx)
+	} else {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		comp = a.Factory(ctx)
+	}
 
 	ctx.BeginRender()
 	var body bytes.Buffer
@@ -92,6 +202,8 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dynCSS := ctx.CollectedCSS()
+	docTitle := a.formatTitle(ctx.CurrentTitle())
+	status := ctx.CurrentStatus()
 
 	css := a.Styles
 	if styled, ok := comp.(goxrt.StyledComponent); ok {
@@ -108,13 +220,19 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		rootAttr = ` data-gox-dev="1"`
 	}
 
+	extraHead := ""
+	if strings.TrimSpace(a.HeadHTML) != "" {
+		extraHead = "\n  " + strings.TrimSpace(a.HeadHTML)
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	fmt.Fprintf(w, `<!DOCTYPE html>
-<html lang="fr">
+<html lang="%s">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>%s</title>
+  <title>%s</title>%s
   <style>%s</style>
   <style id="gox-dynamic-styles">%s</style>
 </head>
@@ -122,26 +240,30 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <div id="gox-root"%s>%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, a.Title, css, dynCSS, rootAttr, body.String())
+</html>`, html.EscapeString(a.docLang()), html.EscapeString(docTitle), extraHead, css, dynCSS, rootAttr, body.String())
 }
 
 // Wire protocol messages
 type clientMessage struct {
 	Type  string            `json:"type"`
 	ID    string            `json:"id"`
+	Path  string            `json:"path"`
 	Binds map[string]string `json:"binds"`
 	Value any               `json:"value"`
 	Error string            `json:"error"`
 }
 
 type serverMessage struct {
-	Type   string         `json:"type"`
-	ID     string         `json:"id,omitempty"`
-	Target string         `json:"target,omitempty"`
-	HTML   string         `json:"html,omitempty"`
-	CSS    *string        `json:"css,omitempty"`
-	Code   string         `json:"code,omitempty"`
-	Vars   map[string]any `json:"vars,omitempty"`
+	Type    string         `json:"type"`
+	ID      string         `json:"id,omitempty"`
+	Target  string         `json:"target,omitempty"`
+	HTML    string         `json:"html,omitempty"`
+	CSS     *string        `json:"css,omitempty"`
+	Title   string         `json:"title,omitempty"`
+	URL     string         `json:"url,omitempty"`
+	Replace bool           `json:"replace,omitempty"`
+	Code    string         `json:"code,omitempty"`
+	Vars    map[string]any `json:"vars,omitempty"`
 }
 
 type jsEvalResult struct {
@@ -151,18 +273,23 @@ type jsEvalResult struct {
 
 // wsSession manages one live browser tab's WebSocket connection, component instance, and @js bridge.
 type wsSession struct {
-	ws        *wsConn
-	ctx       context.Context
-	cancel    context.CancelFunc
-	rtCtx     *goxrt.Context
-	comp      goxrt.Component
-	events    chan clientMessage
-	renderMu  sync.Mutex
-	lastHTML  string
-	lastCSS   string
-	evalSeq   atomic.Uint64
-	pendingMu sync.Mutex
-	pending   map[string]chan jsEvalResult
+	app            *App
+	ws             *wsConn
+	ctx            context.Context
+	cancel         context.CancelFunc
+	rtCtx          *goxrt.Context
+	comp           goxrt.Component
+	events         chan clientMessage
+	renderMu       sync.Mutex
+	lastHTML       string
+	lastCSS        string
+	lastTitle      string
+	navMu          sync.Mutex
+	pendingURL     string
+	pendingReplace bool
+	evalSeq        atomic.Uint64
+	pendingMu      sync.Mutex
+	pending        map[string]chan jsEvalResult
 }
 
 const (
@@ -189,6 +316,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	sess := &wsSession{
+		app:     a,
 		ws:      ws,
 		ctx:     ctx,
 		cancel:  cancel,
@@ -198,7 +326,21 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	sess.rtCtx.ReqCtx = ctx
 	sess.rtCtx.Bridge = sess
-	sess.comp = a.Factory(sess.rtCtx)
+
+	initLoc := r.URL.Query().Get("path")
+	initPath, initQuery := splitWSPath(initLoc)
+	sess.rtCtx.SetLocation(initPath, initQuery)
+
+	if a.Router != nil {
+		sess.comp = a.Router.RootComponent(sess.rtCtx)
+	} else {
+		sess.comp = a.Factory(sess.rtCtx)
+	}
+	sess.rtCtx.OnNavigate = func(target string, replace bool) {
+		p, q := splitWSPath(target)
+		sess.rtCtx.SetLocation(p, q)
+		sess.setPendingNavigate(target, replace)
+	}
 	sess.rtCtx.OnDirty = func() {
 		sess.pushPatch()
 	}
@@ -260,7 +402,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch msg.Type {
-		case "event", "recover":
+		case "event", "recover", "navigate":
 			select {
 			case sess.events <- msg:
 			default:
@@ -274,6 +416,13 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *wsSession) handleEvent(msg clientMessage) {
+	if msg.Type == "navigate" {
+		p, q := splitWSPath(msg.Path)
+		s.rtCtx.SetLocation(p, q)
+		s.pushPatch()
+		return
+	}
+
 	s.renderMu.Lock()
 	for k, v := range msg.Binds {
 		s.rtCtx.SetBind(k, v)
@@ -285,6 +434,39 @@ func (s *wsSession) handleEvent(msg clientMessage) {
 		return
 	}
 	s.rtCtx.Dispatch(msg.ID, nil)
+}
+
+func (s *wsSession) setPendingNavigate(target string, replace bool) {
+	s.navMu.Lock()
+	s.pendingURL = target
+	s.pendingReplace = replace
+	s.navMu.Unlock()
+}
+
+func (s *wsSession) popPendingNavigate() (string, bool) {
+	s.navMu.Lock()
+	defer s.navMu.Unlock()
+	u := s.pendingURL
+	rep := s.pendingReplace
+	s.pendingURL = ""
+	s.pendingReplace = false
+	return u, rep
+}
+
+func splitWSPath(raw string) (string, string) {
+	if raw == "" {
+		return "/", ""
+	}
+	pathPart, queryPart, hasQ := strings.Cut(raw, "?")
+	if pathPart == "" {
+		pathPart = "/"
+	} else if !strings.HasPrefix(pathPart, "/") {
+		pathPart = "/" + pathPart
+	}
+	if !hasQ {
+		queryPart = ""
+	}
+	return pathPart, queryPart
 }
 
 func (s *wsSession) primeRender() {
@@ -314,7 +496,10 @@ func (s *wsSession) pushPatch() {
 
 	nextHTML := buf.String()
 	nextCSS := s.rtCtx.CollectedCSS()
-	if nextHTML == s.lastHTML && nextCSS == s.lastCSS {
+	nextTitle := s.app.formatTitle(s.rtCtx.CurrentTitle())
+	navURL, navReplace := s.popPendingNavigate()
+
+	if nextHTML == s.lastHTML && nextCSS == s.lastCSS && nextTitle == s.lastTitle && navURL == "" {
 		return
 	}
 	s.lastHTML = nextHTML
@@ -326,6 +511,16 @@ func (s *wsSession) pushPatch() {
 	if nextCSS != s.lastCSS {
 		s.lastCSS = nextCSS
 		msg.CSS = &nextCSS
+	}
+	if nextTitle != s.lastTitle {
+		s.lastTitle = nextTitle
+		if nextTitle != "" {
+			msg.Title = nextTitle
+		}
+	}
+	if navURL != "" {
+		msg.URL = navURL
+		msg.Replace = navReplace
 	}
 
 	s.sendJSON(msg)

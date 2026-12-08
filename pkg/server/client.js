@@ -11,7 +11,8 @@
 
   function connect() {
     const isReconnect = hasConnectedOnce;
-    const wsPath = isReconnect && !isDev ? "/_gox/ws?recover=1" : "/_gox/ws";
+    const loc = encodeURIComponent(location.pathname + location.search);
+    const wsPath = isReconnect && !isDev ? `/_gox/ws?path=${loc}&recover=1` : `/_gox/ws?path=${loc}`;
     ws = new WebSocket(`${proto}//${location.host}${wsPath}`);
 
     ws.onopen = () => {
@@ -37,6 +38,17 @@
       }
 
       if (msg.type === "patch") {
+        if (typeof msg.title === "string" && msg.title !== "" && document.title !== msg.title) {
+          document.title = msg.title;
+        }
+        if (typeof msg.url === "string" && msg.url !== "") {
+          const cur = location.pathname + location.search;
+          if (msg.replace) {
+            history.replaceState(null, "", msg.url);
+          } else if (cur !== msg.url) {
+            history.pushState(null, "", msg.url);
+          }
+        }
         if (typeof msg.css === "string") {
           let styleEl = document.getElementById("gox-dynamic-styles");
           if (!styleEl) {
@@ -111,11 +123,28 @@
     return binds;
   }
 
-  // Delegated click handler (client-only @js + server events)
+  // Delegated click handler (client-only @js, SPA links, and server events)
   root.addEventListener("click", (e) => {
     const jsTarget = e.target.closest("[data-gox-js-click]");
     if (jsTarget && root.contains(jsTarget)) {
       runJS(jsTarget.getAttribute("data-gox-js-click"), {}, false);
+    }
+
+    const link = e.target.closest("a[data-gox-link]");
+    if (link && root.contains(link)) {
+      if (!e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        const href = link.getAttribute("href") || "/";
+        const replace = link.getAttribute("data-gox-replace") === "1";
+        const cur = location.pathname + location.search;
+        if (replace) {
+          history.replaceState(null, "", href);
+        } else if (cur !== href) {
+          history.pushState(null, "", href);
+        }
+        send({ type: "navigate", path: href });
+        return;
+      }
     }
 
     const srvTarget = e.target.closest("[data-gox-on-click]");
@@ -123,6 +152,10 @@
       const id = srvTarget.getAttribute("data-gox-on-click");
       send({ type: "event", id, binds: collectBinds(root) });
     }
+  });
+
+  window.addEventListener("popstate", () => {
+    send({ type: "navigate", path: location.pathname + location.search });
   });
 
   // Delegated form submit handler

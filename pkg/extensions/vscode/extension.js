@@ -255,8 +255,8 @@ function extractZones(text) {
     goBlockRanges.push([openIdx + 1, closeIdx]);
   }
 
-  // 4. return (...) HTML views
-  const retRe = /\breturn\s*\(/g;
+  // 4. return (...) HTML views and app.head (...) blocks
+  const retRe = /\b(?:return|head)\s*\(/g;
   while ((m = retRe.exec(text)) !== null) {
     const openIdx = m.index + m[0].length - 1;
     const closeIdx = findMatchingParen(text, openIdx);
@@ -1125,6 +1125,12 @@ function activate(context) {
           const { zone, cssRanges, jsRanges, goBlockRanges, htmlRanges } = info;
 
           const results = [];
+          const curLine = doc.lineAt(pos.line).text.slice(0, pos.character);
+          const lastLt = curLine.lastIndexOf("<");
+          const lastGt = curLine.lastIndexOf(">");
+          const inJSXOpenTag = zone === "html" && lastLt > lastGt;
+          const tagSlice = inJSXOpenTag ? curLine.slice(lastLt + 1) : "";
+          const isQualifiedTag = inJSXOpenTag && !/\s/.test(tagSlice) && tagSlice.includes(".");
 
           if (zone === "css") {
             const masked = maskKeepRanges(text, cssRanges);
@@ -1135,23 +1141,25 @@ function activate(context) {
             const tsItems = await forwardJSCompletion(doc, pos, jsRanges, triggerChar);
             const fbItems = provideFallbackJSCompletions(doc, pos);
             results.push(...mergeDedupItems(tsItems, fbItems));
-          } else if (zone === "html") {
+          } else if (zone === "html" && !isQualifiedTag) {
             const masked = buildMaskedHTML(text, htmlRanges, goBlockRanges, jsRanges);
             const htmlItems = await forwardVirtualCompletion(doc, pos, "html", "html", masked, triggerChar);
             const fbItems = provideFallbackHTMLCompletions(doc, pos);
             results.push(...mergeDedupItems(htmlItems, fbItems));
           }
 
-          // Query `gox lsp` (proxies `gopls` for Go zone + GoX directives/from-imports)
-          if (zone === "go" || doc.lineAt(pos.line).text.slice(0, pos.character).includes("@")) {
+          // Query `gox lsp` (proxies `gopls` for Go zone + GoX directives/from-imports/JSX component tags)
+          if (zone === "go" || inJSXOpenTag || curLine.includes("@")) {
             const res = await sendRequest("textDocument/completion", {
               textDocument: { uri: doc.uri.toString() },
               position: { line: pos.line, character: pos.character },
             });
             if (res && Array.isArray(res.items)) {
-              for (const it of res.items) {
-                results.push(toVSCodeCompletionItem(it));
+              const lspItems = res.items.map(toVSCodeCompletionItem);
+              if (isQualifiedTag) {
+                return lspItems;
               }
+              return mergeDedupItems(lspItems, results);
             }
           }
 
@@ -1180,6 +1188,14 @@ function activate(context) {
           return forwardVirtualHover(doc, pos, "css", "css", maskKeepRanges(text, cssRanges));
         }
         if (zone === "html") {
+          const lspHover = await sendRequest("textDocument/hover", {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: pos.line, character: pos.character },
+          });
+          if (lspHover && lspHover.contents) {
+            const md = typeof lspHover.contents === "string" ? lspHover.contents : lspHover.contents.value || "";
+            if (md) return new vscode.Hover(new vscode.MarkdownString(md));
+          }
           return (
             (await forwardVirtualHover(
               doc,

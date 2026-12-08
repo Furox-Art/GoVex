@@ -17,6 +17,7 @@
     "gox": "_gox_file"
   },
   "fileNames": {
+    "_app.gox": "_gox_mod",
     "_mod.gox": "_gox_mod",
     "_mods.gox": "_gox_mod"
   },
@@ -25,6 +26,7 @@
       "gox": "_gox_file_light"
     },
     "fileNames": {
+      "_app.gox": "_gox_mod_light",
       "_mod.gox": "_gox_mod_light",
       "_mods.gox": "_gox_mod_light"
     }

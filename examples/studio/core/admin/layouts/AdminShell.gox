@@ -1,0 +1,55 @@
+mod admin_layouts
+
+import (
+    "studio/core/auth"
+    "govex/router"
+    "govex/styles"
+)
+
+export component AdminShell(nav *router.Nav) {
+    wrapStyle := styles.Style{
+        Display:  "grid",
+        GridCols: "1fr",
+        Gap:      "20px",
+        Md:       &styles.Style{GridCols: "220px 1fr"},
+    }
+    asideStyle := styles.Style{
+        Display:       "flex",
+        FlexDirection: "column",
+        Gap:           "10px",
+        Padding:       "18px",
+        Radius:        "12px",
+        Bg:            "rgba(255,255,255,.82)",
+        Dark:          &styles.Style{Bg: "rgba(31,38,32,.9)"},
+    }
+    btnStyle := styles.Style{
+        Margin:   "8px 0 0",
+        Padding:  "8px 10px",
+        Border:   "1px solid rgba(180,83,9,.3)",
+        Radius:   "8px",
+        Bg:       "rgba(217,119,6,.1)",
+        Color:    "#92400e",
+        Cursor:   "pointer",
+        FontSize: "12px",
+        Dark:     &styles.Style{Color: "#fcd34d"},
+    }
+
+    lockAdmin := func() {
+        auth.SetAdminEnabled(false)
+        nav.Go("/admin")
+    }
+
+    return (
+        <div style={wrapStyle}>
+            <aside style={asideStyle}>
+                <strong>Admin Panel</strong>
+                <router.Link to="/admin">Dashboard</router.Link>
+                <router.Link to="/admin/users">Users</router.Link>
+                <button type="button" style={btnStyle} onClick={lockAdmin}>Simulate Guard Block</button>
+            </aside>
+            <section>
+                <router.Outlet />
+            </section>
+        </div>
+    )
+}

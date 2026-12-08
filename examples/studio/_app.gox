@@ -1,0 +1,46 @@
+mod __app__
+
+from "pages"   use { Home, About, ProjectList, ProjectNew, ProjectDetail, ProjectEdit, Docs, NotFound }
+from "layouts" use { Main }
+from "admin"   use { AdminRoutes }
+
+app {
+    lang          = "en"
+    title         = "GoVex Studio"
+    titleTemplate = "%s | GoVex Studio"
+    src           = "./core"
+    static        = "./public"
+
+    head (
+        <link rel="icon" href="/favicon.svg" />
+        <meta name="description" content="Multi-page radix-tree routing, persistent layouts, and responsive styles in pure Go." />
+        <meta name="theme-color" content="#171c18" />
+    )
+}
+
+routes {
+    layout Main
+
+    "/"               -> Home
+    "/about"          -> About
+
+    // Prefix group mapped directly to a radix tree node
+    "/projects" {
+        "/"           -> ProjectList
+        "/new"        -> ProjectNew
+        "/{id}"       -> ProjectDetail
+        "/{id}/edit"  -> ProjectEdit
+    }
+
+    // Modular sub-router (`mod __route__`) connected via `from ... use`
+    "/admin"          -> AdminRoutes
+
+    // Catch-all wildcard
+    "/docs/{path...}" -> Docs
+
+    // Redirect
+    "/home"           => "/"
+
+    // Fallback 404 (returns HTTP 404 on SSR)
+    _                 -> NotFound
+}

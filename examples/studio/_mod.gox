@@ -1,0 +1,10 @@
+// _mod.gox
+map {
+    root          -> "./_app.gox"
+    ui            -> "./core/components/"
+    layouts       -> "./core/layouts/"
+    pages         -> "./core/pages/"
+    admin         -> "./core/admin/"
+    admin_layouts -> "./core/admin/layouts/"
+    admin_pages   -> "./core/admin/pages/"
+}

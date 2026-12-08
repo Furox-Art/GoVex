@@ -1,0 +1,15 @@
+mod __route__
+
+from "admin_pages"   use { Dashboard, UserList, UserDetail }
+from "admin_layouts" use { AdminShell }
+
+import "studio/core/auth"
+
+export routes AdminRoutes {
+    layout AdminShell
+    guard  auth.RequireAdmin
+
+    "/"           -> Dashboard
+    "/users"      -> UserList
+    "/users/{id}" -> UserDetail
+}
