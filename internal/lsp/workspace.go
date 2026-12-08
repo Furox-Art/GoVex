@@ -40,6 +40,14 @@ func modulesInDir(dir string) []completionItem {
 			}
 		}
 		if !hasExport {
+			for _, rb := range f.Routes {
+				if rb.Exported {
+					hasExport = true
+					break
+				}
+			}
+		}
+		if !hasExport {
 			continue
 		}
 		seen[f.Module] = true
@@ -101,6 +109,15 @@ func exportedComponentsInDir(dir string) []completionItem {
 					Label:  c.Name,
 					Kind:   7,
 					Detail: fmt.Sprintf("component from %s (mod %s)", e.Name(), f.Module),
+				})
+			}
+		}
+		for _, rb := range f.Routes {
+			if rb.Exported && rb.Name != "" {
+				items = append(items, completionItem{
+					Label:  rb.Name,
+					Kind:   9,
+					Detail: fmt.Sprintf("routes from %s (mod %s)", e.Name(), f.Module),
 				})
 			}
 		}

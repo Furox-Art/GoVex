@@ -18,12 +18,15 @@ var (
 	reModDecl         = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
 	reExportComp      = regexp.MustCompile(`^(\s*)export\s+component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
 	reLocalComp       = regexp.MustCompile(`^(\s*)component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
+	reAppBlockStart   = regexp.MustCompile(`^\s*app\s*\{`)
+	reRoutesStart     = regexp.MustCompile(`^\s*(?:export\s+)?routes(?:\s+([a-zA-Z_][a-zA-Z0-9_]*))?\s*\{`)
+	reGuardStmt       = regexp.MustCompile(`^(\s*)guard(\s+)(.*)$`)
 	reStateTyped      = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reStateInferred   = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reDerivedTyped    = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reDerivedInferred = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reFromImport      = regexp.MustCompile(`^\s*from\s+"`)
-	reGoxStyleImp     = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server))"`)
+	reGoxStyleImp     = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server|router))"`)
 	reJSTyped         = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
 	reJSUntyped       = regexp.MustCompile(`@js\(`)
 )
@@ -48,9 +51,43 @@ func buildShadowGo(goxText string) shadowDoc {
 	goBlockParenDepth := 0
 	inComponent := false
 	compBraceDepth := 0
+	inAppBlock := false
+	appBraceDepth := 0
+	inRoutesBlock := false
+	routesBraceDepth := 0
 
 	for i, raw := range lines {
 		line := raw
+
+		// 0a. Inside `app { ... }` manifest block -> keep line count identical as comments
+		if inAppBlock {
+			appBraceDepth += countBraceDelta(line)
+			out[i] = "// " + line
+			if appBraceDepth <= 0 {
+				inAppBlock = false
+				appBraceDepth = 0
+			}
+			continue
+		}
+
+		// 0b. Inside `routes { ... }` or `export routes Name { ... }`
+		if inRoutesBlock {
+			routesBraceDepth += countBraceDelta(line)
+			if routesBraceDepth <= 0 {
+				inRoutesBlock = false
+				routesBraceDepth = 0
+				out[i] = "}"
+				continue
+			}
+			if m := reGuardStmt.FindStringSubmatch(line); m != nil {
+				newLine := m[1] + "_ = " + m[3]
+				deltas[i] = len(newLine) - len(line)
+				out[i] = newLine
+			} else {
+				out[i] = "// " + line
+			}
+			continue
+		}
 
 		// 1. Track multi-line @style(...) blocks -> replace with comments to preserve line numbers
 		if inStyleBlock {
@@ -125,9 +162,39 @@ func buildShadowGo(goxText string) shadowDoc {
 		// 3. `mod <name>` -> `package <name>`
 		if m := reModDecl.FindStringSubmatch(line); m != nil {
 			modName = m[3]
-			newLine := m[1] + "package" + m[2] + m[3]
+			pkgOut := m[3]
+			if pkgOut == "__app__" {
+				pkgOut = "main"
+			} else if pkgOut == "__route__" {
+				pkgOut = "routes"
+			}
+			newLine := m[1] + "package" + m[2] + pkgOut
 			deltas[i] = len(newLine) - len(line)
 			out[i] = newLine
+			continue
+		}
+
+		// 3b. `app { ... }` and `routes { ... }` / `export routes Name { ... }`
+		if reAppBlockStart.MatchString(line) {
+			appBraceDepth = countBraceDelta(line)
+			if appBraceDepth > 0 {
+				inAppBlock = true
+			}
+			out[i] = "// " + line
+			continue
+		}
+		if m := reRoutesStart.FindStringSubmatch(line); m != nil {
+			routesBraceDepth = countBraceDelta(line)
+			rName := m[1]
+			if rName == "" {
+				rName = fmt.Sprintf("_%d", i)
+			}
+			if routesBraceDepth > 0 {
+				inRoutesBlock = true
+				out[i] = fmt.Sprintf("func __gox_routes_%s() {", rName)
+			} else {
+				out[i] = fmt.Sprintf("func __gox_routes_%s() {}", rName)
+			}
 			continue
 		}
 

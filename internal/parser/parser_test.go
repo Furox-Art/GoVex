@@ -303,3 +303,73 @@ export component App() {
 		t.Errorf("expected plain Go `derived := 1` preserved in GoLogic, got:\n%s", comp.GoLogic)
 	}
 }
+
+func TestParseAppAndRoutesBlocks(t *testing.T) {
+	src := `mod __app__
+
+from "pages" use { Home, Detail, NotFound }
+from "layouts" use { Main }
+
+app {
+	lang          = "en"
+	title         = "Studio"
+	titleTemplate = "%s | Studio"
+	src           = "./core"
+	static        = "./public"
+
+	head (
+		<link rel="icon" href="/favicon.svg" />
+		<meta name="description" content="Demo" />
+	)
+}
+
+routes {
+	layout Main
+
+	"/" -> Home
+	"/projects" {
+		guard auth.RequireAdmin
+		"/{id}" -> Detail
+	}
+	"/old" => "/"
+	_ -> NotFound
+}
+
+export routes SubRoutes {
+	"/" -> Home
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if f.App == nil {
+		t.Fatalf("expected App config block to be parsed")
+	}
+	if f.App.Lang != "en" || f.App.Title != "Studio" || f.App.TitleTemplate != "%s | Studio" || f.App.Src != "./core" || f.App.Static != "./public" {
+		t.Errorf("unexpected App config: %+v", f.App)
+	}
+	if len(f.App.Head) != 2 || f.App.Head[0].Tag != "link" || f.App.Head[1].Tag != "meta" {
+		t.Errorf("unexpected App.Head: %+v", f.App.Head)
+	}
+	if len(f.Routes) != 2 {
+		t.Fatalf("expected 2 RouteBlocks, got %d", len(f.Routes))
+	}
+	root := f.Routes[0]
+	if root.Exported || len(root.Layouts) != 1 || root.Layouts[0] != "Main" || len(root.Entries) != 4 {
+		t.Fatalf("unexpected root RouteBlock: %+v", root)
+	}
+	if root.Entries[1].Kind != RouteGroup || len(root.Entries[1].Guards) != 1 || len(root.Entries[1].Children) != 1 {
+		t.Fatalf("unexpected group entry: %+v", root.Entries[1])
+	}
+	if root.Entries[2].Kind != RouteRedirect || root.Entries[2].Target != "/" {
+		t.Fatalf("unexpected redirect entry: %+v", root.Entries[2])
+	}
+	if root.Entries[3].Kind != RouteFallback || root.Entries[3].Target != "NotFound" {
+		t.Fatalf("unexpected fallback entry: %+v", root.Entries[3])
+	}
+	sub := f.Routes[1]
+	if !sub.Exported || sub.Name != "SubRoutes" {
+		t.Fatalf("unexpected exported SubRoutes: %+v", sub)
+	}
+}
