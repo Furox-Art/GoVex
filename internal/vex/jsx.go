@@ -250,11 +250,9 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 		// Server-side event handler: onClick={...}, onSubmit={...}
 		if strings.HasPrefix(attr.Name, "on") && len(attr.Name) > 2 && unicode.IsUpper(rune(attr.Name[2])) {
 			c.evtCounter++
-			c.usesFmt = true
 			eventName := strings.ToLower(strings.TrimPrefix(attr.Name, "on"))
 			handlerCall := translateHandlerExpr(attr.Value)
-			w.WriteString("\t\t__evtSeq++\n")
-			fmt.Fprintf(w, "\t\t__evtID_%d := fmt.Sprintf(\"evt_%d_%%d\", __evtSeq)\n", c.evtCounter, c.evtCounter)
+			fmt.Fprintf(w, "\t\t__evtID_%d := ctx.NextEventID()\n", c.evtCounter)
 			fmt.Fprintf(w, "\t\tctx.RegisterHandler(__evtID_%d, func(_ []any) { %s })\n", c.evtCounter, handlerCall)
 			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, __evtID_%d); err != nil { return err }\n", "data-gox-on-"+eventName, c.evtCounter)
 			return nil

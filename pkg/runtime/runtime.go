@@ -60,6 +60,7 @@ type Context struct {
 	PageTitle  string
 
 	mu          sync.Mutex
+	evtSeq      int
 	children    map[string]*childEntry
 	styleRules  map[string]string
 	styleOrder  []string
@@ -90,6 +91,7 @@ func (c *Context) BeginRender() {
 	c.Handlers = make(map[string]func(args []any))
 	c.styleRules = make(map[string]string)
 	c.styleOrder = nil
+	c.evtSeq = 0
 	c.Status = 0
 	c.outletStack = nil
 }
@@ -390,6 +392,19 @@ func EvalJS[T any](c *Context, code string, vars map[string]any) T {
 		}
 	}
 	return zero
+}
+
+// NextEventID allocates a unique, deterministic event handler ID for the active render pass
+// across the entire component tree (preventing collisions between parent layouts and children).
+func (c *Context) NextEventID() string {
+	if c == nil {
+		return "evt_0"
+	}
+	c.mu.Lock()
+	c.evtSeq++
+	id := "evt_" + strconv.Itoa(c.evtSeq)
+	c.mu.Unlock()
+	return id
 }
 
 // RegisterHandler binds a server-side event handler ID to a callback.

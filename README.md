@@ -6,11 +6,11 @@
 
 GoVex is an experimental, Go-first full-stack web UI framework powered by **Vex**, a custom `.gox` (_Go XML / Go Markup eXtension_) to `.go` compiler. It compiles single-file Go components into a standalone native binary with **zero Node.js**, **zero external runtime dependencies**, and **zero bundler**.
 
-[![GoVex dev demo: TaskFlow served with hot reload, then add, complete, delete and dark mode](docs/media/demo.gif)](docs/media/demo.mp4)
+![GoVex Studio SPA routing tour: persistent layout state, dynamic params, nested sub-routers, Go guards, and SSR 404](docs/media/routing-tour.gif)
 
-_`govex dev` compiling and serving TaskFlow, a CRUD demo app (click for the 36 s video)._
+_Multi-page SPA routing in [`examples/studio`](examples/studio): persistent layout state, `{id}` and `{path...}` params, nested `mod __route__` groups, native Go guards, and SSR 404 fallback over WebSocket._
 
-> Want to try it right now? Run the minimal example in this repo ([`examples/hello`](examples/hello)), or explore the full CRUD app in **[GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.
+> Want to try it right now? Run [`examples/hello`](examples/hello), explore multi-page routing in [`examples/studio`](examples/studio), or check out the full CRUD app in **[GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.
 
 ---
 
@@ -24,6 +24,7 @@ _`govex dev` compiling and serving TaskFlow, a CRUD demo app (click for the 36 s
   - `@js(...)` / `@js[T](...)`: Explicit browser interop with mandatory `$var` Go-to-JS injection (preventing accidental server data leaks).
   - `@style(...)` / `from "css" use "..."`: Scoped or global native CSS injected automatically.
 - **Responsive by Design (`govex/styles`)**: Flutter-inspired typed Go structs supporting `Sm`, `Md`, `Lg`, `Xl` breakpoints, `Hover`, `Focus`, `Active`, `Dark`, `@container` queries, and layout helpers (`AutoGrid`, `Stack`, `Fluid`), compiled into deduplicated native CSS with **zero JavaScript overhead**.
+- **Built-in Multi-Page Routing (`_app.gox` & `govex/router`)**: Zero-dependency stdlib radix-tree router with persistent layouts (`<router.Outlet />`), typed dynamic params (`{id}`, `{path...}`), modular `mod __route__` sub-routers, native Go route guards, custom `<head>` tags, and embedded static assets.
 - **Built-in IDE & Dev Tooling**: Hot-reload proxy (`govex dev`) with a browser error overlay, plus a built-in LSP backed by `gopls` and a VS Code extension (`govex_ext.vsix`).
 
 ### Why not `templ` + `htmx`?
@@ -94,6 +95,39 @@ export component App() {
 
 ---
 
+## Multi-Page Routing
+
+Multi-page apps define their HTML shell, static asset directory, and route tree declaratively in `_app.gox`, backed by the stdlib radix-tree router in `govex/router`:
+
+```go
+mod __app__
+
+app {
+    lang: "en"
+    title: "%s | GoVex Studio"
+    static: "./public"
+    head (
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    )
+}
+
+routes {
+    layout Main {
+        "/" -> Home
+        "/projects/{id}" -> ProjectDetail
+        "/docs/{path...}" -> DocsPage
+        use AdminRoutes at "/admin"
+        fallback -> NotFound
+    }
+}
+```
+
+![GoVex routing highlights: dynamic params with local state, nested mod __route__ sub-routers, native Go route guards, and SSR 404 fallback](docs/media/routing-highlights.png)
+
+_See the complete runnable project in [`examples/studio`](examples/studio)._
+
+---
+
 ## Quick Start
 
 ### 1. Install GoVex CLI
@@ -127,7 +161,14 @@ go run ./cmd/govex build examples/hello -o dist/hello
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`examples/hello`](examples/hello)                             | Minimal app in this repository. Start here.                                                                                                                   |
 | [`examples/landing`](examples/landing)                         | A mini showcase site: sticky navigation, filterable project grid, contact form, responsive layout and dark mode.                                              |
-| [GoXDemo — TaskFlow](https://github.com/newoxanamerym/GoXDemo) | A complete CRUD app: modal forms with `bind=`, `state` and `derived`, a Go service layer, multi-file components, dark mode, and a delete confirmation dialog. |
+| [`examples/studio`](examples/studio)                           | Multi-page app with `_app.gox`, persistent layouts, `{id}` / `{path...}` params, `mod __route__` sub-routers, Go guards, static assets, and dark mode.        |
+| [GoXDemo (TaskFlow)](https://github.com/newoxanamerym/GoXDemo) | A complete CRUD app: modal forms with `bind=`, `state` and `derived`, a Go service layer, multi-file components, dark mode, and a delete confirmation dialog. |
+
+### Live Reload & Full CRUD Demo (TaskFlow)
+
+[![GoVex dev demo: TaskFlow served with hot reload, then add, complete, delete and dark mode](docs/media/demo.gif)](docs/media/demo.mp4)
+
+_`govex dev` compiling and serving [TaskFlow](https://github.com/newoxanamerym/GoXDemo), a full CRUD app with hot reload, `bind=` modal forms, and dark mode (click for the 36 s video)._
 
 ### Anatomy of a multi-file app
 
@@ -189,10 +230,10 @@ GoVex is **early-stage and experimental**. APIs and syntax may evolve based on r
 - Compiler diagnostics, for example a warning when a style reads reactive state only at mount time (use `derived` instead)
 - [In-memory component tests](docs/testing-components.md) for rendered HTML, styles, bound inputs, and handlers
 - LSP and a VS Code extension
+- Multi-page SPA/SSR routing (`_app.gox`, `govex/router`) with persistent layouts, dynamic params, `mod __route__` sub-routers, Go route guards, `<head>` config, and static assets
 
 ### Not covered yet (help wanted)
 
-- Routing and multi-page navigation
 - Data loading and asynchronous work from components
 - Persistence patterns beyond in-memory services
 - Deployment guides for the standalone binary

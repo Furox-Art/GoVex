@@ -107,10 +107,6 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	for _, d := range comp.Derived {
 		fmt.Fprintf(&c.buf, "\t\t%s = %s\n", d.Name, d.Expr)
 	}
-	if c.evtCounter > 0 {
-		c.buf.WriteString("\t\t__evtSeq := 0\n")
-		c.buf.WriteString("\t\t_ = __evtSeq\n")
-	}
 	if c.childCounter > 0 {
 		c.buf.WriteString("\t\t__childSeq := 0\n")
 		c.buf.WriteString("\t\t_ = __childSeq\n")

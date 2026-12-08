@@ -174,6 +174,34 @@ func TestHandlerPruningOnBeginRender(t *testing.T) {
 	}
 }
 
+func TestNextEventIDUniqueAcrossTreeAndResetsOnBeginRender(t *testing.T) {
+	ctx := NewContext()
+	ctx.BeginRender()
+	id1 := ctx.NextEventID()
+	id2 := ctx.NextEventID()
+	id3 := ctx.NextEventID()
+	if id1 != "evt_1" || id2 != "evt_2" || id3 != "evt_3" {
+		t.Fatalf("expected sequential unique IDs evt_1..evt_3, got %q, %q, %q", id1, id2, id3)
+	}
+
+	var childHit, parentHit bool
+	ctx.RegisterHandler(id1, func(_ []any) { childHit = true })
+	ctx.RegisterHandler(id2, func(_ []any) { parentHit = true })
+	ctx.EndRender()
+
+	if !ctx.Dispatch(id1, nil) || !childHit || parentHit {
+		t.Fatalf("expected dispatching child %s to hit only childHit", id1)
+	}
+	if !ctx.Dispatch(id2, nil) || !parentHit {
+		t.Fatalf("expected dispatching parent %s to hit parentHit", id2)
+	}
+
+	ctx.BeginRender()
+	if resetID := ctx.NextEventID(); resetID != "evt_1" {
+		t.Fatalf("expected NextEventID to reset on BeginRender, got %q", resetID)
+	}
+}
+
 type mockAtRuleStyle struct {
 	mockRuleStyle
 	keys  []string
