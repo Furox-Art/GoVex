@@ -135,3 +135,23 @@ func TestCLIParseAndCompile(t *testing.T) {
 		t.Error("--out and --stdout produced different Go source")
 	}
 }
+
+func TestCLIBuildFlagValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing -t value", []string{"build", "-t"}, "requires a target"},
+		{"missing --out value", []string{"build", "--out"}, "requires an output"},
+		{"invalid target", []string{"build", "-t", "solaris/sparc"}, "unsupported target OS"},
+		{"unknown flag", []string{"build", "--bogus"}, "unknown build flag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _, errOut := invokeCLI(t, tc.args...)
+			if code == 0 || !strings.Contains(errOut, tc.want) {
+				t.Errorf("%v: exit %d, stderr %q (want %q)", tc.args, code, errOut, tc.want)
+			}
+		})
+	}
+}
