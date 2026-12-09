@@ -596,6 +596,8 @@ func (b *Builder) ensureRouterAutoMain(astFile *parser.File) error {
 			return fmt.Errorf("sync static assets from %s: %w", absStaticDir, copyErr)
 		}
 		hasStatic = copied
+	} else {
+		_ = os.RemoveAll(filepath.Join(b.WorkDir, "_static"))
 	}
 
 	defaultTitle := filepath.Base(b.ProjectDir)
@@ -656,8 +658,11 @@ import (
 
 func (b *Builder) syncStaticAssets(srcDir string) (bool, error) {
 	info, err := os.Stat(srcDir)
-	if err != nil || !info.IsDir() {
-		return false, nil
+	if err != nil {
+		return false, fmt.Errorf("app.static directory %q does not exist: %w", srcDir, err)
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("app.static path %q is not a directory", srcDir)
 	}
 	destRoot := filepath.Join(b.WorkDir, "_static")
 	if err := os.RemoveAll(destRoot); err != nil {
