@@ -23,6 +23,7 @@ func (p *parser) parseAppBlock() (*AppConfig, error) {
 			return cfg, nil
 		}
 
+		fieldLine := p.line
 		key := p.readIdent()
 		if key == "" {
 			return nil, p.errf("expected field name inside 'app' block")
@@ -71,8 +72,10 @@ func (p *parser) parseAppBlock() (*AppConfig, error) {
 			cfg.TitleTemplate = val
 		case "src":
 			cfg.Src = val
+			cfg.SrcLine = fieldLine
 		case "static":
 			cfg.Static = val
+			cfg.StaticLine = fieldLine
 		default:
 			return nil, p.errf("unknown 'app' configuration field %q", key)
 		}
