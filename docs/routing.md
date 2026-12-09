@@ -126,7 +126,7 @@ Layout components cannot require non-injection parameters; they may accept only 
 
 ### Declarative links with `<router.Link>`
 
-Internal links render an `<a>` tag wired for History API (`pushState` / `replaceState`) and WebSocket DOM morphing without a full page reload. When active, `<router.Link>` automatically sets `aria-current="page"`:
+Internal links render an `<a>` tag wired for History API (`pushState` / `replaceState`) and WebSocket DOM morphing without a full page reload. On route transitions, GoVex automatically wraps DOM morphing in the browser View Transitions API (`document.startViewTransition` with a smooth opacity crossfade and `prefers-reduced-motion` support; customize with `view-transition-name` / `::view-transition-*` in CSS, or opt out via `app.DisableTransitions = true`). When active, `<router.Link>` automatically sets `aria-current="page"`:
 
 ```go
 <router.Link to="/projects" style={linkStyle} activeStyle={activeStyle}>Projects</router.Link>

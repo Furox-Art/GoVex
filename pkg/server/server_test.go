@@ -567,22 +567,86 @@ func TestRouterSSRStaticAndWSNavigation(t *testing.T) {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 
 	initMsg := readTestWSMessage(t, br)
-	if !strings.Contains(initMsg.HTML, "home:/") || !strings.Contains(initMsg.HTML, `shell="1"`) {
+	if !strings.Contains(initMsg.HTML, "home:/") || !strings.Contains(initMsg.HTML, `shell="1"`) || initMsg.Nav {
 		t.Fatalf("unexpected WS init patch: %+v", initMsg)
 	}
 
 	// Client-initiated navigate to /projects/alpha
 	sendTestWSMessage(t, conn, clientMessage{Type: "navigate", Path: "/projects/alpha"})
 	navMsg := readTestWSMessage(t, br)
-	if !strings.Contains(navMsg.HTML, "project:alpha") || !strings.Contains(navMsg.HTML, `shell="1"`) || navMsg.Title != "Project alpha | GoVex Studio" {
+	if !strings.Contains(navMsg.HTML, "project:alpha") || !strings.Contains(navMsg.HTML, `shell="1"`) || navMsg.Title != "Project alpha | GoVex Studio" || !navMsg.Nav {
 		t.Fatalf("unexpected WS navigate patch: %+v", navMsg)
 	}
 
 	// Server-initiated programmatic nav.Go("/") resets document title to base title & sends url="/"
 	sendTestWSMessage(t, conn, clientMessage{Type: "event", ID: "go_home", Binds: map[string]string{}})
 	backMsg := readTestWSMessage(t, br)
-	if !strings.Contains(backMsg.HTML, "home:/") || backMsg.URL != "/" || backMsg.Title != "GoVex Studio" {
+	if !strings.Contains(backMsg.HTML, "home:/") || backMsg.URL != "/" || backMsg.Title != "GoVex Studio" || !backMsg.Nav {
 		t.Fatalf("unexpected programmatic nav.Go patch: %+v", backMsg)
+	}
+}
+
+func TestRouterSmoothPageTransitions(t *testing.T) {
+	tree := goxrouter.NewTree()
+	_ = tree.Add("/", func(ctx *goxrt.Context, nav *goxrouter.Nav, _ goxrouter.Params) (goxrt.Component, bool) {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Home"}, true
+	})
+	_ = tree.Add("/about", func(_ *goxrt.Context, nav *goxrouter.Nav, _ goxrouter.Params) (goxrt.Component, bool) {
+		return &staticTextComp{html: "<p>about</p>"}, true
+	})
+
+	app := NewWithRouter("Transitions", tree)
+
+	// 1. Default routed SSR includes View Transitions CSS and omits data-gox-transitions="0"
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(rec.Body.String(), "::view-transition-old(root)") {
+		t.Fatalf("expected default View Transitions CSS in routed SSR HTML")
+	}
+	if strings.Contains(rec.Body.String(), `data-gox-transitions="0"`) {
+		t.Fatalf("unexpected data-gox-transitions=\"0\" when transitions enabled")
+	}
+
+	// 2. DisableTransitions omits View Transitions CSS and adds opt-out attribute
+	app.DisableTransitions = true
+	recOff := httptest.NewRecorder()
+	app.ServeHTTP(recOff, httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(recOff.Body.String(), "::view-transition-old(root)") {
+		t.Fatalf("did not expect View Transitions CSS when DisableTransitions=true")
+	}
+	if !strings.Contains(recOff.Body.String(), `data-gox-transitions="0"`) {
+		t.Fatalf("expected data-gox-transitions=\"0\" when DisableTransitions=true")
+	}
+
+	// 3. client.js ships startViewTransition + skipTransition support
+	recJS := httptest.NewRecorder()
+	app.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/_gox/client.js", nil))
+	if !strings.Contains(recJS.Body.String(), "startViewTransition") {
+		t.Fatalf("expected startViewTransition in /_gox/client.js")
+	}
+
+	// 4. In-page state events do not set nav=true, route changes do
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+	conn, br := dialTestWS(t, ts.URL)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	initMsg := readTestWSMessage(t, br)
+	if initMsg.Nav {
+		t.Fatalf("expected initial patch nav=false, got true")
+	}
+
+	sendTestWSMessage(t, conn, clientMessage{Type: "event", ID: "inc", Binds: map[string]string{"label": "SameRoute"}})
+	stateMsg := readTestWSMessage(t, br)
+	if !strings.Contains(stateMsg.HTML, "SameRoute:2") || stateMsg.Nav {
+		t.Fatalf("expected in-page update nav=false, got %+v", stateMsg)
+	}
+
+	sendTestWSMessage(t, conn, clientMessage{Type: "navigate", Path: "/about"})
+	navMsg := readTestWSMessage(t, br)
+	if !strings.Contains(navMsg.HTML, "<p>about</p>") || !navMsg.Nav {
+		t.Fatalf("expected route transition nav=true, got %+v", navMsg)
 	}
 }
 

@@ -42,16 +42,24 @@ type App struct {
 	StaticDir      string
 	StaticFS       fs.FS
 	Factory        ComponentFactory
-	Router         *goxrouter.Tree
-	DevMode        bool
-	CheckOrigin    func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
-	MaxSessions    int                       // Maximum concurrent WebSocket sessions (<= 0 means unlimited)
-	CSP            string                    // Optional Content-Security-Policy response header
-	activeSessions atomic.Int64
-	mux            *http.ServeMux
+	Router             *goxrouter.Tree
+	DevMode            bool
+	DisableTransitions bool                      // Disables automatic View Transitions crossfade on SPA route changes
+	CheckOrigin        func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	MaxSessions        int                       // Maximum concurrent WebSocket sessions (<= 0 means unlimited)
+	CSP                string                    // Optional Content-Security-Policy response header
+	activeSessions     atomic.Int64
+	mux                *http.ServeMux
 }
 
-const defaultMaxSessions = 4096
+const (
+	defaultMaxSessions       = 4096
+	defaultViewTransitionCSS = `::view-transition-old(root){animation:gox-vt-out 150ms cubic-bezier(.4,0,1,1) both}
+::view-transition-new(root){animation:gox-vt-in 210ms cubic-bezier(.22,1,.36,1) both}
+@keyframes gox-vt-out{from{opacity:1}to{opacity:0}}
+@keyframes gox-vt-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){::view-transition-old(root),::view-transition-new(root){animation:none}}`
+)
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
 func New(title string, factory ComponentFactory) *App {
@@ -286,6 +294,13 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	status := ctx.CurrentStatus()
 
 	css := a.Styles
+	if a.Router != nil && !a.DisableTransitions {
+		if css != "" {
+			css = defaultViewTransitionCSS + "\n" + css
+		} else {
+			css = defaultViewTransitionCSS
+		}
+	}
 	if styled, ok := comp.(goxrt.StyledComponent); ok {
 		if compCSS := styled.Styles(); compCSS != "" {
 			if css != "" {
@@ -297,7 +312,10 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	rootAttr := ""
 	if a.DevMode {
-		rootAttr = ` data-gox-dev="1"`
+		rootAttr += ` data-gox-dev="1"`
+	}
+	if a.DisableTransitions {
+		rootAttr += ` data-gox-transitions="0"`
 	}
 
 	extraHead := ""
@@ -342,6 +360,7 @@ type serverMessage struct {
 	Title   string         `json:"title,omitempty"`
 	URL     string         `json:"url,omitempty"`
 	Replace bool           `json:"replace,omitempty"`
+	Nav     bool           `json:"nav,omitempty"`
 	Code    string         `json:"code,omitempty"`
 	Vars    map[string]any `json:"vars,omitempty"`
 }
@@ -364,6 +383,7 @@ type wsSession struct {
 	lastHTML       string
 	lastCSS        string
 	lastTitle      string
+	lastPath       string
 	navMu          sync.Mutex
 	pendingURL     string
 	pendingReplace bool
@@ -591,6 +611,9 @@ func (s *wsSession) pushPatch() {
 	nextCSS := s.rtCtx.CollectedCSS()
 	nextTitle := s.app.formatTitle(s.rtCtx.CurrentTitle())
 	navURL, navReplace := s.popPendingNavigate()
+	curPath := s.rtCtx.CurrentPath()
+	isNav := s.lastPath != "" && (curPath != s.lastPath || navURL != "")
+	s.lastPath = curPath
 
 	if nextHTML == s.lastHTML && nextCSS == s.lastCSS && nextTitle == s.lastTitle && navURL == "" {
 		return
@@ -600,6 +623,7 @@ func (s *wsSession) pushPatch() {
 	msg := serverMessage{
 		Type: "patch",
 		HTML: nextHTML,
+		Nav:  isNav,
 	}
 	if nextCSS != s.lastCSS {
 		s.lastCSS = nextCSS

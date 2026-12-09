@@ -4,10 +4,12 @@
   if (!root) return;
 
   const isDev = root.getAttribute("data-gox-dev") === "1";
+  const transitionsEnabled = root.getAttribute("data-gox-transitions") !== "0";
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   let ws = null;
   let retryDelay = 150;
   let hasConnectedOnce = false;
+  let activeTransition = null;
 
   function connect() {
     const isReconnect = hasConnectedOnce;
@@ -38,32 +40,67 @@
       }
 
       if (msg.type === "patch") {
-        if (typeof msg.title === "string" && msg.title !== "" && document.title !== msg.title) {
-          document.title = msg.title;
-        }
-        if (typeof msg.url === "string" && msg.url !== "") {
-          const cur = location.pathname + location.search;
-          if (msg.replace) {
-            history.replaceState(null, "", msg.url);
-          } else if (cur !== msg.url) {
-            history.pushState(null, "", msg.url);
+        const applyPatch = () => {
+          if (typeof msg.title === "string" && msg.title !== "" && document.title !== msg.title) {
+            document.title = msg.title;
           }
-        }
-        if (typeof msg.css === "string") {
-          let styleEl = document.getElementById("gox-dynamic-styles");
-          if (!styleEl) {
-            styleEl = document.createElement("style");
-            styleEl.id = "gox-dynamic-styles";
-            document.head.appendChild(styleEl);
+          if (typeof msg.url === "string" && msg.url !== "") {
+            const cur = location.pathname + location.search;
+            if (msg.replace) {
+              history.replaceState(null, "", msg.url);
+            } else if (cur !== msg.url) {
+              history.pushState(null, "", msg.url);
+            }
           }
-          if (styleEl.textContent !== msg.css) {
-            styleEl.textContent = msg.css;
+          if (typeof msg.css === "string") {
+            let styleEl = document.getElementById("gox-dynamic-styles");
+            if (!styleEl) {
+              styleEl = document.createElement("style");
+              styleEl.id = "gox-dynamic-styles";
+              document.head.appendChild(styleEl);
+            }
+            if (styleEl.textContent !== msg.css) {
+              styleEl.textContent = msg.css;
+            }
           }
+          const target = msg.target
+            ? root.querySelector(`[data-gox-id="${CSS.escape(msg.target)}"]`) || root
+            : root;
+          morphRoot(target, msg.html);
+        };
+
+        const reduceMotion =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        if (msg.nav && transitionsEnabled && !reduceMotion) {
+          if (typeof document.startViewTransition === "function") {
+            if (activeTransition) {
+              try {
+                activeTransition.skipTransition();
+              } catch {}
+            }
+            const vt = document.startViewTransition(applyPatch);
+            activeTransition = vt;
+            if (vt && vt.finished && typeof vt.finished.finally === "function") {
+              vt.finished.finally(() => {
+                if (activeTransition === vt) {
+                  activeTransition = null;
+                }
+              });
+            }
+          } else {
+            applyPatch();
+            if (typeof root.animate === "function") {
+              root.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+                duration: 180,
+                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              });
+            }
+          }
+        } else {
+          applyPatch();
         }
-        const target = msg.target
-          ? root.querySelector(`[data-gox-id="${CSS.escape(msg.target)}"]`) || root
-          : root;
-        morphRoot(target, msg.html);
       } else if (msg.type === "js_exec") {
         runJS(msg.code, msg.vars || {}, false);
       } else if (msg.type === "js_eval") {
