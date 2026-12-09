@@ -39,9 +39,10 @@ func checkSameOrigin(r *http.Request) bool {
 
 // wsConn is a minimal, zero-dependency RFC 6455 WebSocket connection.
 type wsConn struct {
-	conn net.Conn
-	br   *bufio.Reader
-	mu   sync.Mutex
+	conn        net.Conn
+	br          *bufio.Reader
+	mu          sync.Mutex
+	readTimeout time.Duration
 }
 
 func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
@@ -94,6 +95,9 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 	var ext2 [2]byte
 	var ext8 [8]byte
 	for {
+		if ws.readTimeout > 0 {
+			_ = ws.conn.SetReadDeadline(time.Now().Add(ws.readTimeout))
+		}
 		if _, err := io.ReadFull(ws.br, hdr[:]); err != nil {
 			return nil, err
 		}
@@ -169,6 +173,11 @@ func (ws *wsConn) WritePing() error {
 // SetReadDeadline sets the read deadline on the underlying network connection.
 func (ws *wsConn) SetReadDeadline(t time.Time) error {
 	return ws.conn.SetReadDeadline(t)
+}
+
+// SetReadTimeout sets an inactivity timeout refreshed on every received frame (including Ping/Pong).
+func (ws *wsConn) SetReadTimeout(d time.Duration) {
+	ws.readTimeout = d
 }
 
 func (ws *wsConn) writeFrame(opcode byte, payload []byte) error {

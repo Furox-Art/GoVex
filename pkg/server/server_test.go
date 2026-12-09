@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -599,4 +600,66 @@ func (c routerLayoutTestComp) Render(w io.Writer) error {
 	}
 	_, err := io.WriteString(w, "</div>")
 	return err
+}
+
+func TestWebSocketReadTimeoutRefreshedByPong(t *testing.T) {
+	writeMaskedFrame := func(conn net.Conn, opcode byte, payload []byte) error {
+		mask := [4]byte{0x11, 0x22, 0x33, 0x44}
+		frame := make([]byte, 0, 6+len(payload))
+		frame = append(frame, 0x80|opcode, 0x80|byte(len(payload)))
+		frame = append(frame, mask[:]...)
+		for i, b := range payload {
+			frame = append(frame, b^mask[i%4])
+		}
+		_, err := conn.Write(frame)
+		return err
+	}
+
+	t.Run("pong keeps idle connection alive past single timeout window", func(t *testing.T) {
+		srvConn, cliConn := net.Pipe()
+		defer srvConn.Close()
+		defer cliConn.Close()
+
+		ws := &wsConn{conn: srvConn, br: bufio.NewReader(srvConn)}
+		ws.SetReadTimeout(80 * time.Millisecond)
+
+		errCh := make(chan error, 1)
+		go func() {
+			for i := 0; i < 2; i++ {
+				time.Sleep(40 * time.Millisecond)
+				if err := writeMaskedFrame(cliConn, 0xA, nil); err != nil {
+					errCh <- err
+					return
+				}
+			}
+			time.Sleep(40 * time.Millisecond)
+			errCh <- writeMaskedFrame(cliConn, 0x1, []byte("alive"))
+		}()
+
+		got, err := ws.ReadText()
+		if err != nil {
+			t.Fatalf("ReadText() failed despite Pong frames: %v", err)
+		}
+		if string(got) != "alive" {
+			t.Fatalf("ReadText() = %q, want %q", string(got), "alive")
+		}
+		if writeErr := <-errCh; writeErr != nil {
+			t.Fatalf("client writer failed: %v", writeErr)
+		}
+	})
+
+	t.Run("silent peer still hits timeout", func(t *testing.T) {
+		srvConn, cliConn := net.Pipe()
+		defer srvConn.Close()
+		defer cliConn.Close()
+
+		ws := &wsConn{conn: srvConn, br: bufio.NewReader(srvConn)}
+		ws.SetReadTimeout(40 * time.Millisecond)
+
+		_, err := ws.ReadText()
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			t.Fatalf("expected net timeout error, got: %v", err)
+		}
+	})
 }

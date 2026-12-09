@@ -389,8 +389,8 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		sess.pushPatch()
 	}
 
+	ws.SetReadTimeout(wsReadTimeout)
 	for {
-		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
 		raw, err := ws.ReadText()
 		if err != nil {
 			return
