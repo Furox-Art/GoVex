@@ -76,6 +76,9 @@ func (p *parser) parseAppBlock() (*AppConfig, error) {
 		case "static":
 			cfg.Static = val
 			cfg.StaticLine = fieldLine
+		case "transitions":
+			cfg.Transitions = val
+			cfg.TransitionsLine = fieldLine
 		default:
 			return nil, p.errf("unknown 'app' configuration field %q", key)
 		}

@@ -597,35 +597,54 @@ func TestRouterSmoothPageTransitions(t *testing.T) {
 
 	app := NewWithRouter("Transitions", tree)
 
-	// 1. Default routed SSR includes View Transitions CSS and omits data-gox-transitions="0"
+	// 1. Default routed SSR ("none") omits View Transitions CSS and data-gox-transitions attribute
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if !strings.Contains(rec.Body.String(), "::view-transition-old(root)") {
-		t.Fatalf("expected default View Transitions CSS in routed SSR HTML")
+	if strings.Contains(rec.Body.String(), "::view-transition-old(root)") {
+		t.Fatalf("did not expect View Transitions CSS when Transitions defaults to none")
 	}
-	if strings.Contains(rec.Body.String(), `data-gox-transitions="0"`) {
-		t.Fatalf("unexpected data-gox-transitions=\"0\" when transitions enabled")
+	if strings.Contains(rec.Body.String(), `data-gox-transitions=`) {
+		t.Fatalf("did not expect data-gox-transitions when Transitions defaults to none")
 	}
 
-	// 2. DisableTransitions omits View Transitions CSS and adds opt-out attribute
-	app.DisableTransitions = true
+	// 2. Transitions = "fade" injects fade View Transitions CSS and data-gox-transitions="fade"
+	app.Transitions = "fade"
+	recFade := httptest.NewRecorder()
+	app.ServeHTTP(recFade, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(recFade.Body.String(), "::view-transition-old(root)") || !strings.Contains(recFade.Body.String(), "gox-vt-fade-in") {
+		t.Fatalf("expected fade View Transitions CSS when Transitions=\"fade\"")
+	}
+	if !strings.Contains(recFade.Body.String(), `data-gox-transitions="fade"`) {
+		t.Fatalf("expected data-gox-transitions=\"fade\" when Transitions=\"fade\"")
+	}
+
+	// 3. Transitions = "slide" injects slide View Transitions CSS and data-gox-transitions="slide"
+	app.Transitions = "slide"
+	recSlide := httptest.NewRecorder()
+	app.ServeHTTP(recSlide, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(recSlide.Body.String(), "gox-vt-slide-in") {
+		t.Fatalf("expected slide View Transitions CSS when Transitions=\"slide\"")
+	}
+	if !strings.Contains(recSlide.Body.String(), `data-gox-transitions="slide"`) {
+		t.Fatalf("expected data-gox-transitions=\"slide\" when Transitions=\"slide\"")
+	}
+
+	// 4. Transitions = "none" disables View Transitions CSS and data attribute
+	app.Transitions = "none"
 	recOff := httptest.NewRecorder()
 	app.ServeHTTP(recOff, httptest.NewRequest(http.MethodGet, "/", nil))
-	if strings.Contains(recOff.Body.String(), "::view-transition-old(root)") {
-		t.Fatalf("did not expect View Transitions CSS when DisableTransitions=true")
-	}
-	if !strings.Contains(recOff.Body.String(), `data-gox-transitions="0"`) {
-		t.Fatalf("expected data-gox-transitions=\"0\" when DisableTransitions=true")
+	if strings.Contains(recOff.Body.String(), "::view-transition-old(root)") || strings.Contains(recOff.Body.String(), `data-gox-transitions=`) {
+		t.Fatalf("did not expect View Transitions CSS or attribute when Transitions=\"none\"")
 	}
 
-	// 3. client.js ships startViewTransition + skipTransition support
+	// 5. client.js ships startViewTransition + skipTransition + data-gox-transitions support
 	recJS := httptest.NewRecorder()
 	app.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/_gox/client.js", nil))
-	if !strings.Contains(recJS.Body.String(), "startViewTransition") {
-		t.Fatalf("expected startViewTransition in /_gox/client.js")
+	if !strings.Contains(recJS.Body.String(), "startViewTransition") || !strings.Contains(recJS.Body.String(), "data-gox-transitions") {
+		t.Fatalf("expected startViewTransition and data-gox-transitions in /_gox/client.js")
 	}
 
-	// 4. In-page state events do not set nav=true, route changes do
+	// 6. In-page state events do not set nav=true, route changes do
 	ts := httptest.NewServer(app)
 	defer ts.Close()
 	conn, br := dialTestWS(t, ts.URL)

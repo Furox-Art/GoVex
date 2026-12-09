@@ -55,7 +55,7 @@
           ]
         },
         {
-          "match": "\\b(lang|title|titleTemplate|src|static)\\b(?=\\s*=)",
+          "match": "\\b(lang|title|titleTemplate|src|static|transitions)\\b(?=\\s*=)",
           "captures": {
             "1": { "name": "variable.other.constant.gox" }
           }
