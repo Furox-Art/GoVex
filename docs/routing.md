@@ -267,6 +267,7 @@ Set `static = "./public"` inside `app { ... }` to expose static assets such as `
 
 - During `govex dev`, files in the `static` directory are served directly with live updates.
 - During `govex build`, the generated standalone Go binary embeds the `static` directory with `//go:embed`, preserving zero-dependency single-binary deployment.
+- When building a Windows desktop app (`govex build -t windows --desktop` or `-t windows-desktop`), GoVex requires `<staticDir>/desktop.ico` and embeds it alongside `app.title` directly into the generated `.exe`.
 
 ---
 

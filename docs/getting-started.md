@@ -70,6 +70,26 @@ When `govex dev` or `govex build` runs without a custom `main.go`, Vex resolves 
 
 The entrypoint file must be named `App.gox` and must declare `export component App()` taking zero parameters.
 
+### Cross-Compilation & Windows Desktop Apps
+
+Use `-t` / `--target` to cross-compile without leaving your current OS (`CGO_ENABLED=0`), and add `--desktop` (or `-t windows-desktop`) to package an `_app.gox` project as a native Windows desktop `.exe`:
+
+```bash
+# Cross-compile a standalone server binary
+govex build examples/studio -t windows/amd64 -o dist/studio.exe
+govex build examples/studio -t darwin/arm64  -o dist/studio-mac
+
+# Package a native Windows GUI desktop app (requires desktop.ico inside app.static)
+govex build examples/studio -t windows --desktop -o dist/GoVexStudio.exe
+# Shorthand:
+govex build examples/studio -t windows-desktop -o dist/GoVexStudio.exe
+```
+
+For Windows desktop builds:
+- `_app.gox` must define `app { static = "./public" }` (or another valid static directory) containing `desktop.ico`. If `desktop.ico` is missing or invalid, `govex build` fails explicitly.
+- The generated `.exe` links as a Windows GUI binary (`-H=windowsgui`, no console window) with `desktop.ico` and `app.title` embedded directly in PE resources.
+- At runtime on Windows, `pkg/desktop` binds a loopback port (`127.0.0.1:0`), hosts a native Win32 + WebView2 window when `WebView2Loader.dll` is present, and falls back automatically to Microsoft Edge `--app` mode if the loader DLL is not alongside the `.exe`.
+
 ---
 
 ## CLI Commands
@@ -78,7 +98,7 @@ The entrypoint file must be named `App.gox` and must declare `export component A
 | --- | --- |
 | `govex check [dir]` | Checks the project's Vex sources, aliases and entrypoint without writing generated files or running the Go toolchain. Defaults to the current directory. Warnings are reported; errors give a non-zero exit status. |
 | `govex dev [dir] [--port \| -p 3000]` | Starts the hot-reload dev proxy and watches `.gox`, `.go`, `.css`, and `_mod.gox` files. |
-| `govex build [dir] [-o \| --out <binary>]` | Compiles all `.gox` files via Vex and produces a stripped native production binary. |
+| `govex build [dir] [-t <target>] [--desktop] [-o \| --out <binary>]` | Compiles all `.gox` files via Vex and builds a standalone server binary or Windows desktop app (`windows`, `windows/arm64`, `windows-desktop`, `linux/amd64`, `darwin/arm64`). |
 | `govex lsp` | Starts the GoVex Language Server over stdio (used by editor extensions). |
 | `govex parse <file.gox> [--json]` | Parses a `.gox` file and prints its AST and resolved imports. |
 | `govex compile <file.gox> [--out <dir>] [--stdout]` | Compiles a `.gox` file to Go source. |

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -59,22 +58,12 @@ func run(args []string) int {
 			return 1
 		}
 	case "build":
-		dir := "."
-		outBin := ""
-		for i := 1; i < len(args); i++ {
-			switch args[i] {
-			case "-o", "--out":
-				if i+1 < len(args) {
-					outBin = args[i+1]
-					i++
-				}
-			default:
-				if dir == "." {
-					dir = args[i]
-				}
-			}
+		dir, outBin, targetSpec, desktop, err := parseBuildArgs(args[1:])
+		if err != nil {
+			cli.PrintBuildError("Build Error", err)
+			return 1
 		}
-		if err := runBuild(dir, outBin); err != nil {
+		if err := runBuild(dir, outBin, targetSpec, desktop); err != nil {
 			cli.PrintBuildError("Build Error", err)
 			return 1
 		}
@@ -139,7 +128,8 @@ func printUsage() {
 Usage:
   govex dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
   govex check [dir]                                Check project sources without building a binary
-  govex build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
+  govex build [dir] [-t <target>] [--desktop] [-o <binary>]
+                                                   Compile .gox files and build a native server or desktop binary
   govex lsp                                        Start the GoVex Language Server (LSP over stdio)
   govex parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
   govex compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex
@@ -165,19 +155,68 @@ func runCheck(args []string) error {
 	return err
 }
 
-func runBuild(dir, outBin string) error {
+func parseBuildArgs(args []string) (dir, outBin, targetSpec string, desktop bool, err error) {
+	dir = "."
+	dirSet := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-o" || arg == "--out":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return "", "", "", false, fmt.Errorf("govex build: %s requires an output binary path", arg)
+			}
+			i++
+			outBin = args[i]
+		case strings.HasPrefix(arg, "-o="):
+			outBin = strings.TrimPrefix(arg, "-o=")
+		case strings.HasPrefix(arg, "--out="):
+			outBin = strings.TrimPrefix(arg, "--out=")
+		case arg == "-t" || arg == "--target":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return "", "", "", false, fmt.Errorf("govex build: %s requires a target (e.g. windows, windows/arm64, windows-desktop, linux/amd64, darwin/arm64)", arg)
+			}
+			i++
+			targetSpec = args[i]
+		case strings.HasPrefix(arg, "-t="):
+			targetSpec = strings.TrimPrefix(arg, "-t=")
+		case strings.HasPrefix(arg, "--target="):
+			targetSpec = strings.TrimPrefix(arg, "--target=")
+		case arg == "--desktop":
+			desktop = true
+		case strings.HasPrefix(arg, "-"):
+			return "", "", "", false, fmt.Errorf("unknown build flag %q", arg)
+		default:
+			if dirSet {
+				return "", "", "", false, fmt.Errorf("unexpected argument %q (expected at most one project directory)", arg)
+			}
+			dir = arg
+			dirSet = true
+		}
+	}
+	return dir, outBin, targetSpec, desktop, nil
+}
+
+func runBuild(dir, outBin, targetSpec string, desktop bool) error {
+	target, err := cli.ParseBuildTarget(targetSpec, desktop)
+	if err != nil {
+		return err
+	}
 	b, err := cli.NewBuilder(dir)
 	if err != nil {
 		return err
 	}
 	if outBin == "" {
 		name := filepath.Base(b.ProjectDir)
-		if runtime.GOOS == "windows" {
+		if target.GOOS == "windows" {
 			name += ".exe"
 		}
 		outBin = filepath.Join("dist", name)
 	}
-	stats, err := b.Build(outBin, false)
+	stats, err := b.BuildWithOptions(cli.BuildOptions{
+		OutputBin: outBin,
+		DevMode:   false,
+		Target:    target,
+	})
 	if err != nil {
 		return err
 	}
