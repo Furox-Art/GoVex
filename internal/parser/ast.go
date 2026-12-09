@@ -12,17 +12,19 @@ type File struct {
 	Components []*Component
 }
 
-// AppConfig represents `app { lang, title, titleTemplate, src, static, head (...) }` in `_app.gox`.
+// AppConfig represents `app { lang, title, titleTemplate, src, static, transitions, head (...) }` in `_app.gox`.
 type AppConfig struct {
-	Lang          string
-	Title         string
-	TitleTemplate string
-	Src           string
-	SrcLine       int
-	Static        string
-	StaticLine    int
-	Head          []*ElementNode
-	Line          int
+	Lang            string
+	Title           string
+	TitleTemplate   string
+	Src             string
+	SrcLine         int
+	Static          string
+	StaticLine      int
+	Transitions     string
+	TransitionsLine int
+	Head            []*ElementNode
+	Line            int
 }
 
 // RouteBlock represents `routes { ... }` in `_app.gox` or `export routes Name { ... }` in `mod __route__`.

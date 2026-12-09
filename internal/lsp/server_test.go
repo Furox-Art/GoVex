@@ -838,6 +838,10 @@ routes {
 	if diags := ValidateDocument(appPath, badPathsApp); !diags.ContainsCode("E043") {
 		t.Fatalf("expected E043 diagnostic on missing src/static dirs, got: %+v", diags)
 	}
+	badTransApp := strings.Replace(appSrc, `title = "Studio"`, "title = \"Studio\"\n\ttransitions = \"zoom\"", 1)
+	if diags := ValidateDocument(appPath, badTransApp); !diags.ContainsCode("E043") {
+		t.Fatalf("expected E043 diagnostic on invalid transitions mode, got: %+v", diags)
+	}
 
 	// 3. Completions inside app {}, routes {}, from "admin" use { }, and import ()
 	srv := NewServer(strings.NewReader(""), io.Discard)
@@ -853,7 +857,7 @@ routes {
 		}
 		return false
 	}
-	if !hasLabel(appItems, "titleTemplate") || !hasLabel(appItems, "static") {
+	if !hasLabel(appItems, "titleTemplate") || !hasLabel(appItems, "static") || !hasLabel(appItems, "transitions") {
 		t.Errorf("expected app config completions, got: %+v", appItems)
 	}
 
