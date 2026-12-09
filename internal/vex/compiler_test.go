@@ -831,6 +831,7 @@ routes {
 	appCode := string(appCodeBytes)
 	for _, want := range []string{
 		`func AppConfig() AppDocConfig`,
+		`Transitions:   "none",`,
 		`HeadHTML:      "<link rel=\"icon\" href=\"/favicon.svg\" />"`,
 		`func BuildRouter() *goxrouter.Tree`,
 		`strconv.Atoi(params["id"])`,
@@ -883,5 +884,36 @@ routes {
 		!strings.Contains(err.Error(), `app.src directory "./NoExistcore"`) ||
 		!strings.Contains(err.Error(), `app.static directory "./noPublic"`) {
 		t.Fatalf("expected E043 diagnostics for missing src and static dirs, got: %v", err)
+	}
+
+	// 7. E043: invalid app.transitions mode and valid explicit slide mode
+	badTransApp := `mod __app__
+from "pages" use { Home }
+app {
+	lang        = "en"
+	transitions = "zoom"
+}
+routes {
+	"/" -> Home
+}`
+	if _, err = CompileSource(badTransApp, baseOpts); err == nil || !strings.Contains(err.Error(), "E043") || !strings.Contains(err.Error(), `invalid app.transitions mode "zoom"`) {
+		t.Fatalf("expected E043 diagnostic for invalid transitions mode, got: %v", err)
+	}
+
+	slideApp := `mod __app__
+from "pages" use { Home }
+app {
+	lang        = "en"
+	transitions = "slide"
+}
+routes {
+	"/" -> Home
+}`
+	slideCode, err := CompileSource(slideApp, opts)
+	if err != nil {
+		t.Fatalf("expected slide transitions config to compile, got: %v", err)
+	}
+	if !strings.Contains(string(slideCode), `Transitions:   "slide",`) {
+		t.Fatalf("expected Transitions: \"slide\" in compiled code:\n%s", string(slideCode))
 	}
 }

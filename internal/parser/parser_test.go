@@ -316,6 +316,7 @@ app {
 	titleTemplate = "%s | Studio"
 	src           = "./core"
 	static        = "./public"
+	transitions   = "fade"
 
 	head (
 		<link rel="icon" href="/favicon.svg" />
@@ -346,7 +347,7 @@ export routes SubRoutes {
 	if f.App == nil {
 		t.Fatalf("expected App config block to be parsed")
 	}
-	if f.App.Lang != "en" || f.App.Title != "Studio" || f.App.TitleTemplate != "%s | Studio" || f.App.Src != "./core" || f.App.Static != "./public" {
+	if f.App.Lang != "en" || f.App.Title != "Studio" || f.App.TitleTemplate != "%s | Studio" || f.App.Src != "./core" || f.App.Static != "./public" || f.App.Transitions != "fade" {
 		t.Errorf("unexpected App config: %+v", f.App)
 	}
 	if len(f.App.Head) != 2 || f.App.Head[0].Tag != "link" || f.App.Head[1].Tag != "meta" {
