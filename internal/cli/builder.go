@@ -630,6 +630,7 @@ func (b *Builder) ensureRouterAutoMain(astFile *parser.File) error {
 		app.Lang = cfg.Lang
 	}
 	app.TitleTemplate = cfg.TitleTemplate
+	app.Transitions = cfg.Transitions
 	app.HeadHTML = cfg.HeadHTML
 `
 	}

@@ -27,6 +27,7 @@ app {
     titleTemplate = "%s | GoVex Studio"
     src           = "./core"
     static        = "./public"
+    transitions   = "fade"
 
     head (
         <link rel="icon" href="/favicon.svg" />
@@ -38,14 +39,15 @@ app {
 
 ### `app { ... }` configuration fields
 
-| Field           | Purpose                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `lang`          | Sets the `<html lang="...">` attribute on SSR responses.                                            |
-| `title`         | Default document title when a route does not call `nav.SetTitle(...)`.                              |
-| `titleTemplate` | Format string using `%s` to wrap page titles (e.g. `"Projects"` becomes `"Projects \| GoVex Studio"`). |
-| `src`           | Source root directory for project `.gox` / Go modules (e.g. `"./core"`).                            |
-| `static`        | Directory of static files served at `/...` in `govex dev` and embedded via `//go:embed` in `govex build`. |
-| `head (...)`    | Raw HTML tags injected into `<head>` (links, meta tags, favicons, fonts).                           |
+| Field           | Purpose                                                                                                                |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `lang`          | Sets the `<html lang="...">` attribute on SSR responses.                                                               |
+| `title`         | Default document title when a route does not call `nav.SetTitle(...)`.                                                 |
+| `titleTemplate` | Format string using `%s` to wrap page titles (e.g. `"Projects"` becomes `"Projects \| GoVex Studio"`).                 |
+| `src`           | Source root directory for project `.gox` / Go modules (e.g. `"./core"`).                                               |
+| `static`        | Directory of static files served at `/...` in `govex dev` and embedded via `//go:embed` in `govex build`.              |
+| `transitions`   | SPA page transition mode on route changes: `"none"` (default), `"fade"` (crossfade), or `"slide"` (crossfade + slide). |
+| `head (...)`    | Raw HTML tags injected into `<head>` (links, meta tags, favicons, fonts).                                              |
 
 ---
 
@@ -126,7 +128,7 @@ Layout components cannot require non-injection parameters; they may accept only 
 
 ### Declarative links with `<router.Link>`
 
-Internal links render an `<a>` tag wired for History API (`pushState` / `replaceState`) and WebSocket DOM morphing without a full page reload. On route transitions, GoVex automatically wraps DOM morphing in the browser View Transitions API (`document.startViewTransition` with a smooth opacity crossfade and `prefers-reduced-motion` support; customize with `view-transition-name` / `::view-transition-*` in CSS, or opt out via `app.DisableTransitions = true`). When active, `<router.Link>` automatically sets `aria-current="page"`:
+Internal links render an `<a>` tag wired for History API (`pushState` / `replaceState`) and WebSocket DOM morphing without a full page reload. Page transitions default to `"none"` (instant DOM updates); set `transitions = "fade"` or `transitions = "slide"` inside `app { ... }` in `_app.gox` (or `app.Transitions` in Go) to wrap route changes in the browser View Transitions API (`document.startViewTransition` with `prefers-reduced-motion` support and a Web Animations API fallback). Customize shared-element animations in CSS using `view-transition-name` and `::view-transition-*`. When active, `<router.Link>` automatically sets `aria-current="page"`:
 
 ```go
 <router.Link to="/projects" style={linkStyle} activeStyle={activeStyle}>Projects</router.Link>
@@ -134,6 +136,7 @@ Internal links render an `<a>` tag wired for History API (`pushState` / `replace
 ```
 
 Supported props on `<router.Link>`:
+
 - `to` (`string`): Target path (defaults to `"/"`). External URLs (`http://`, `https://`, `//`, `mailto:`, `tel:`), `#` anchors, and links with `target` behave as standard browser links.
 - `class`, `activeClass` (`string`): Base CSS class and extra class added when the link is active.
 - `style`, `activeStyle` (`any`): Typed `styles.Style` or inline style applied by default or when active.
@@ -166,6 +169,7 @@ export component ProjectList(nav *router.Nav) {
 ```
 
 Available `*router.Nav` methods:
+
 - `Go(target string)`: Push a new route into browser history and re-render.
 - `Replace(target string)`: Replace the current history entry and re-render.
 - `Path() string`: Normalized current route path.
@@ -188,6 +192,7 @@ export component ProjectDetail(nav *router.Nav, id string) {
 ```
 
 Supported parameter types in routed page components:
+
 - `string`
 - `int`
 - `int64`
@@ -274,9 +279,9 @@ Set `static = "./public"` inside `app { ... }` to expose static assets such as `
 
 Vex validates `_app.gox` and `mod __route__` files at build time and in the LSP:
 
-| Code   | Meaning                                                                                                  |
-| ------ | -------------------------------------------------------------------------------------------------------- |
-| `E040` | A page component expects a route parameter that is missing from its route pattern.                       |
-| `E041` | Unknown route/layout component, unsupported route parameter type, or invalid parameter on a layout.      |
-| `E042` | Conflicting or duplicate route patterns within the same `routes` block.                                  |
-| `E043` | Configured `app.src` or `app.static` path does not exist or is not a directory.                          |
+| Code   | Meaning                                                                                                         |
+| ------ | --------------------------------------------------------------------------------------------------------------- |
+| `E040` | A page component expects a route parameter that is missing from its route pattern.                              |
+| `E041` | Unknown route/layout component, unsupported route parameter type, or invalid parameter on a layout.             |
+| `E042` | Conflicting or duplicate route patterns within the same `routes` block.                                         |
+| `E043` | Configured `app.src` or `app.static` path does not exist / is not a directory, or `app.transitions` is invalid. |

@@ -10,6 +10,7 @@ app {
     titleTemplate = "%s | GoVex Studio"
     src           = "./core"
     static        = "./public"
+    transitions   = "slide"
 
     head (
         <link rel="icon" href="/favicon.svg" />
