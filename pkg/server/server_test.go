@@ -663,3 +663,100 @@ func TestWebSocketReadTimeoutRefreshedByPong(t *testing.T) {
 		}
 	})
 }
+
+func TestSecurityHeadersAndStyleEscaping(t *testing.T) {
+	app := New("Test", func(ctx *goxrt.Context) goxrt.Component {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Sec"}
+	})
+	app.CSP = "default-src 'self'"
+	app.Styles = "body{color:red;}</style><script>alert(1)</script><STYLE>"
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+		t.Errorf("Referrer-Policy = %q, want strict-origin-when-cross-origin", got)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'self'" {
+		t.Errorf("Content-Security-Policy = %q", got)
+	}
+	body := rec.Body.String()
+	if strings.Contains(strings.ToLower(body), "</style><script>") {
+		t.Fatalf("unescaped </style> allowed script breakout: %s", body)
+	}
+	if !strings.Contains(body, `<\/style><script>`) {
+		t.Fatalf("expected escaped <\\/style>, got: %s", body)
+	}
+}
+
+func TestWebSocketMaxSessionsLimit(t *testing.T) {
+	app := New("Test", func(ctx *goxrt.Context) goxrt.Component {
+		return &counterTestComp{ctx: ctx, count: 1, label: "Cap"}
+	})
+	app.MaxSessions = 1
+
+	ts := httptest.NewServer(app)
+	defer ts.Close()
+
+	conn, br := dialTestWS(t, ts.URL)
+	_ = readTestWSMessage(t, br)
+	if got := app.ActiveSessions(); got != 1 {
+		conn.Close()
+		t.Fatalf("ActiveSessions() = %d, want 1", got)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/_gox/ws", nil)
+	if err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		conn.Close()
+		t.Fatalf("second WS status = %d, want 503", res.StatusCode)
+	}
+
+	conn.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for app.ActiveSessions() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := app.ActiveSessions(); got != 0 {
+		t.Fatalf("ActiveSessions() after disconnect = %d, want 0", got)
+	}
+}
+
+func TestWebSocketRejectsUnmaskedClientFrame(t *testing.T) {
+	srvConn, cliConn := net.Pipe()
+	defer srvConn.Close()
+	defer cliConn.Close()
+
+	ws := &wsConn{conn: srvConn, br: bufio.NewReader(srvConn)}
+	go func() {
+		buf := make([]byte, 16)
+		_, _ = cliConn.Read(buf)
+	}()
+	go func() {
+		_, _ = cliConn.Write([]byte{0x81, 0x02, 'h', 'i'})
+	}()
+
+	_, err := ws.ReadText()
+	if err == nil || !strings.Contains(err.Error(), "unmasked") {
+		t.Fatalf("expected unmasked client frame error, got: %v", err)
+	}
+}

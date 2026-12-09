@@ -13,11 +13,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	goxrouter "github.com/newoxanamerym/GoVex/pkg/router"
@@ -32,28 +34,34 @@ type ComponentFactory func(ctx *goxrt.Context) goxrt.Component
 
 // App serves a GoX application over HTTP (SSR) + WebSocket (live updates & @js bridge).
 type App struct {
-	Title         string
-	TitleTemplate string
-	Lang          string
-	HeadHTML      string
-	Styles        string
-	StaticDir     string
-	StaticFS      fs.FS
-	Factory       ComponentFactory
-	Router        *goxrouter.Tree
-	DevMode       bool
-	CheckOrigin   func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
-	mux           *http.ServeMux
+	Title          string
+	TitleTemplate  string
+	Lang           string
+	HeadHTML       string
+	Styles         string
+	StaticDir      string
+	StaticFS       fs.FS
+	Factory        ComponentFactory
+	Router         *goxrouter.Tree
+	DevMode        bool
+	CheckOrigin    func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	MaxSessions    int                       // Maximum concurrent WebSocket sessions (<= 0 means unlimited)
+	CSP            string                    // Optional Content-Security-Policy response header
+	activeSessions atomic.Int64
+	mux            *http.ServeMux
 }
+
+const defaultMaxSessions = 4096
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
 func New(title string, factory ComponentFactory) *App {
 	app := &App{
-		Title:   title,
-		Lang:    "en",
-		Factory: factory,
-		DevMode: os.Getenv("GOX_DEV") == "1",
-		mux:     http.NewServeMux(),
+		Title:       title,
+		Lang:        "en",
+		Factory:     factory,
+		DevMode:     os.Getenv("GOX_DEV") == "1",
+		MaxSessions: defaultMaxSessions,
+		mux:         http.NewServeMux(),
 	}
 	app.initRoutes()
 	return app
@@ -62,11 +70,12 @@ func New(title string, factory ComponentFactory) *App {
 // NewWithRouter creates a new GoX HTTP/WebSocket server backed by a radix-tree router.
 func NewWithRouter(title string, tree *goxrouter.Tree) *App {
 	app := &App{
-		Title:   title,
-		Lang:    "en",
-		Router:  tree,
-		DevMode: os.Getenv("GOX_DEV") == "1",
-		mux:     http.NewServeMux(),
+		Title:       title,
+		Lang:        "en",
+		Router:      tree,
+		DevMode:     os.Getenv("GOX_DEV") == "1",
+		MaxSessions: defaultMaxSessions,
+		mux:         http.NewServeMux(),
 	}
 	app.initRoutes()
 	return app
@@ -96,11 +105,53 @@ func (a *App) docLang() string {
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.applySecurityHeaders(w)
 	a.mux.ServeHTTP(w, r)
 }
 
+// ActiveSessions returns the number of currently active WebSocket tab sessions.
+func (a *App) ActiveSessions() int64 {
+	return a.activeSessions.Load()
+}
+
+func (a *App) applySecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	if h.Get("X-Content-Type-Options") == "" {
+		h.Set("X-Content-Type-Options", "nosniff")
+	}
+	if h.Get("Referrer-Policy") == "" {
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
+	if a.CSP != "" && h.Get("Content-Security-Policy") == "" {
+		h.Set("Content-Security-Policy", a.CSP)
+	}
+}
+
+func escapeStyleContent(css string) string {
+	lower := strings.ToLower(css)
+	idx := strings.Index(lower, "</style")
+	if idx == -1 {
+		return css
+	}
+	var b strings.Builder
+	b.Grow(len(css) + 8)
+	pos := 0
+	for {
+		b.WriteString(css[pos:idx])
+		b.WriteString("<\\/style")
+		pos = idx + len("</style")
+		next := strings.Index(lower[pos:], "</style")
+		if next == -1 {
+			break
+		}
+		idx = pos + next
+	}
+	b.WriteString(css[pos:])
+	return b.String()
+}
+
 // ListenAndServe starts the GoX HTTP/WebSocket server.
-// If GOX_ADDR is set (e.g. by `gox dev`), it overrides addr.
+// If GOX_ADDR is set (e.g. by `govex dev`), it overrides addr.
 func (a *App) ListenAndServe(addr string) error {
 	if envAddr := os.Getenv("GOX_ADDR"); envAddr != "" {
 		addr = envAddr
@@ -110,7 +161,36 @@ func (a *App) ListenAndServe(addr string) error {
 		display = "localhost" + addr
 	}
 	log.Printf("GoVex server listening on http://%s", display)
-	return http.ListenAndServe(addr, a)
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           a,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		err := srv.ListenAndServe()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		return <-errCh
+	}
 }
 
 func (a *App) handleClientJS(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +320,7 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
   <div id="gox-root"%s>%s</div>
   <script src="/_gox/client.js"></script>
 </body>
-</html>`, html.EscapeString(a.docLang()), html.EscapeString(docTitle), extraHead, css, dynCSS, rootAttr, body.String())
+</html>`, html.EscapeString(a.docLang()), html.EscapeString(docTitle), extraHead, escapeStyleContent(css), escapeStyleContent(dynCSS), rootAttr, body.String())
 }
 
 // Wire protocol messages
@@ -308,11 +388,24 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for {
+		cur := a.activeSessions.Load()
+		if a.MaxSessions > 0 && cur >= int64(a.MaxSessions) {
+			http.Error(w, "too many active sessions", http.StatusServiceUnavailable)
+			return
+		}
+		if a.activeSessions.CompareAndSwap(cur, cur+1) {
+			break
+		}
+	}
+
 	ws, err := upgradeWebSocket(w, r)
 	if err != nil {
+		a.activeSessions.Add(-1)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	defer a.activeSessions.Add(-1)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	sess := &wsSession{

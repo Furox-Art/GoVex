@@ -266,3 +266,38 @@ func TestWriteClassAndStyleKeyframesDeduplication(t *testing.T) {
 		t.Errorf("expected @keyframes dm-pop in CollectedCSS")
 	}
 }
+
+func TestWriteAttrSanitizesURLs(t *testing.T) {
+	cases := []struct {
+		name string
+		attr string
+		val  string
+		want string
+	}{
+		{name: "relative path allowed", attr: "href", val: "/projects/1?q=ok", want: ` href="/projects/1?q=ok"`},
+		{name: "hash anchor allowed", attr: "href", val: "#section-2", want: ` href="#section-2"`},
+		{name: "https allowed", attr: "href", val: "https://example.com/a?x=1", want: ` href="https://example.com/a?x=1"`},
+		{name: "mailto allowed", attr: "href", val: "mailto:team@example.com", want: ` href="mailto:team@example.com"`},
+		{name: "tel allowed", attr: "href", val: "tel:+15550100", want: ` href="tel:+15550100"`},
+		{name: "raster data url allowed", attr: "src", val: "data:image/png;base64,AAA", want: ` src="data:image/png;base64,AAA"`},
+		{name: "javascript blocked", attr: "href", val: "javascript:alert(1)", want: ` href=""`},
+		{name: "obfuscated javascript blocked", attr: "HREF", val: "  \tJaVa\nScRiPt:alert(1)", want: ` HREF=""`},
+		{name: "vbscript blocked", attr: "action", val: "vbscript:msgbox(1)", want: ` action=""`},
+		{name: "data html blocked", attr: "src", val: "data:text/html,<script>alert(1)</script>", want: ` src=""`},
+		{name: "data svg blocked", attr: "src", val: "data:image/svg+xml,<svg onload=alert(1)>", want: ` src=""`},
+		{name: "formaction javascript blocked", attr: "formaction", val: "javascript:void(0)", want: ` formaction=""`},
+		{name: "non-url attr preserved", attr: "title", val: "javascript:ok", want: ` title="javascript:ok"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := WriteAttr(&buf, tc.attr, tc.val); err != nil {
+				t.Fatal(err)
+			}
+			if got := buf.String(); got != tc.want {
+				t.Fatalf("WriteAttr(%q, %q) = %q, want %q", tc.attr, tc.val, got, tc.want)
+			}
+		})
+	}
+}

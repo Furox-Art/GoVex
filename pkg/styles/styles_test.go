@@ -154,3 +154,52 @@ func TestKeyframesAndReducedMotion(t *testing.T) {
 		t.Fatalf("Merge() lost keyframes: %v", mKeys)
 	}
 }
+
+func TestStyleCSSSanitization(t *testing.T) {
+	malicious := Style{
+		Color: "red}body{display:none",
+		Bg:    "white;</style><script>alert(1)</script>",
+		Extra: map[string]string{
+			"color:red;x": "blue",
+			"margin":      "0; position: fixed",
+			"--ok":        "url(data:image/png;base64,AAA)",
+		},
+		Hover: &Style{
+			Color: "blue\n}*{display:none}",
+		},
+		Container: map[string]*Style{
+			"400px){body{display:none": {Padding: "10px"},
+			"500px":                    {Padding: "20px"},
+		},
+		Keyframes: []Keyframes{
+			DefineKeyframes("bad{}name", map[string]Style{
+				"from": {Opacity: "0"},
+			}),
+			DefineKeyframes("good-name", map[string]Style{
+				"from{}": {Opacity: "0"},
+				"100%":   {Opacity: "1"},
+			}),
+		},
+	}
+
+	inline := malicious.CSS()
+	if strings.Contains(inline, "</style") || strings.Contains(inline, "position: fixed") || strings.Contains(inline, "color:red;x") {
+		t.Fatalf("malicious inline CSS leaked through: %s", inline)
+	}
+	if !strings.Contains(inline, "--ok:url(data:image/png;base64,AAA);") {
+		t.Fatalf("legitimate data:image CSS property should be preserved, got: %s", inline)
+	}
+
+	_, rules := malicious.CompileClass()
+	if strings.Contains(rules, "display:none") || strings.Contains(rules, "</style") {
+		t.Fatalf("malicious rule escaped into stylesheet: %s", rules)
+	}
+	if !strings.Contains(rules, "@container (min-width: 500px){") {
+		t.Fatalf("legitimate container rule dropped: %s", rules)
+	}
+
+	_, kfRules := malicious.CompileAtRules()
+	if len(kfRules) != 1 || !strings.Contains(kfRules[0], "@keyframes good-name{100%{opacity:1;}}") {
+		t.Fatalf("unexpected compiled keyframes: %v", kfRules)
+	}
+}

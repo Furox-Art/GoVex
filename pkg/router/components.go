@@ -101,13 +101,17 @@ func (l *linkComponent) Render(w io.Writer) error {
 }
 
 func isExternalOrHashHref(href string) bool {
-	lower := strings.ToLower(strings.TrimSpace(href))
-	return strings.HasPrefix(lower, "http://") ||
-		strings.HasPrefix(lower, "https://") ||
-		strings.HasPrefix(lower, "//") ||
-		strings.HasPrefix(lower, "mailto:") ||
-		strings.HasPrefix(lower, "tel:") ||
-		strings.HasPrefix(lower, "#")
+	trimmed := strings.TrimSpace(href)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "//") || strings.HasPrefix(lower, "#") {
+		return true
+	}
+	if colonIdx := strings.IndexByte(lower, ':'); colonIdx != -1 {
+		if slashIdx := strings.IndexAny(lower, "/?#"); slashIdx == -1 || colonIdx < slashIdx {
+			return true
+		}
+	}
+	return false
 }
 
 // NewOutlet renders the next nested sub-layout or matched page component in the active layout chain.

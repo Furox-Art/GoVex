@@ -24,12 +24,14 @@ func DefineKeyframes(name string, steps map[string]Style) Keyframes {
 // Returns "" when Name is empty or no step produces declarations.
 func (k Keyframes) CSS() string {
 	name := strings.TrimSpace(k.Name)
-	if name == "" || len(k.Steps) == 0 {
+	if !isSafeCSSIdent(name) || len(k.Steps) == 0 {
 		return ""
 	}
 	selectors := make([]string, 0, len(k.Steps))
 	for sel := range k.Steps {
-		selectors = append(selectors, sel)
+		if isSafeKeyframeSelector(sel) {
+			selectors = append(selectors, sel)
+		}
 	}
 	sort.Slice(selectors, func(i, j int) bool {
 		pi, oki := keyframeStepPercent(selectors[i])
@@ -159,7 +161,7 @@ func (s Style) String() string {
 func (s Style) CSS() string {
 	var b strings.Builder
 	writeProp := func(k, v string) {
-		if v == "" {
+		if v == "" || !isSafeCSSPropName(k) || !isSafeCSSValue(v) {
 			return
 		}
 		b.WriteString(k)
@@ -294,8 +296,12 @@ func (s Style) CompileClass() (string, string) {
 			if decl == "" {
 				continue
 			}
+			query := formatContainerQuery(k)
+			if !isSafeContainerQuery(query) {
+				continue
+			}
 			rules.WriteString("@container ")
-			rules.WriteString(formatContainerQuery(k))
+			rules.WriteString(query)
 			rules.WriteString("{.")
 			rules.WriteString(ph)
 			rules.WriteByte('{')
@@ -354,6 +360,90 @@ func formatContainerQuery(key string) string {
 		return strings.TrimSpace(name) + " (min-width: " + strings.TrimSpace(cond) + ")"
 	}
 	return "(min-width: " + k + ")"
+}
+
+func isSafeCSSPropName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isLetter && !isDigit && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeCSSIdent(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isLetter && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeKeyframeSelector(sel string) bool {
+	s := strings.TrimSpace(sel)
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isLetter && !isDigit && c != '.' && c != '%' && c != ',' && c != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeCSSValue(val string) bool {
+	if val == "" || strings.Contains(strings.ToLower(val), "</style") {
+		return false
+	}
+	parenDepth := 0
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		switch c {
+		case 0, '\r', '\n', '{', '}':
+			return false
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case ';':
+			if parenDepth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isSafeContainerQuery(q string) bool {
+	if q == "" {
+		return false
+	}
+	for i := 0; i < len(q); i++ {
+		switch q[i] {
+		case 0, '\r', '\n', '{', '}', ';', '<', '>':
+			return false
+		}
+	}
+	return true
 }
 
 // Merge returns a new Style combining s with non-empty fields from override (Flutter copyWith-style).

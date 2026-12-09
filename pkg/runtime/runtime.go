@@ -460,7 +460,11 @@ func WriteEscaped(w io.Writer, val any) error {
 }
 
 // WriteAttr writes an escaped HTML attribute ` name="val"`.
+// URL-bearing attributes (`href`, `src`, `action`, `formaction`) are sanitized to block `javascript:` / `vbscript:` / unsafe `data:` schemes.
 func WriteAttr(w io.Writer, name string, val any) error {
+	if isURLAttr(name) {
+		val = sanitizeURL(valueToString(val))
+	}
 	if _, err := io.WriteString(w, " "); err != nil {
 		return err
 	}
@@ -475,6 +479,69 @@ func WriteAttr(w io.Writer, name string, val any) error {
 	}
 	_, err := io.WriteString(w, `"`)
 	return err
+}
+
+func isURLAttr(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "href", "src", "action", "formaction":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeURL(raw string) string {
+	var clean strings.Builder
+	clean.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if b <= 0x20 || b == 0x7f {
+			continue
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		clean.WriteByte(b)
+	}
+	inspect := clean.String()
+	if inspect == "" {
+		return raw
+	}
+
+	colonIdx := strings.IndexByte(inspect, ':')
+	if colonIdx == -1 {
+		return raw
+	}
+	if slashIdx := strings.IndexAny(inspect, "/?#"); slashIdx != -1 && slashIdx < colonIdx {
+		return raw
+	}
+
+	switch {
+	case strings.HasPrefix(inspect, "http:"),
+		strings.HasPrefix(inspect, "https:"),
+		strings.HasPrefix(inspect, "mailto:"),
+		strings.HasPrefix(inspect, "tel:"):
+		return raw
+	case strings.HasPrefix(inspect, "data:"):
+		for _, prefix := range []string{
+			"data:image/png",
+			"data:image/jpeg",
+			"data:image/jpg",
+			"data:image/gif",
+			"data:image/webp",
+			"data:image/avif",
+		} {
+			if strings.HasPrefix(inspect, prefix) && len(inspect) > len(prefix) {
+				next := inspect[len(prefix)]
+				if next == ';' || next == ',' {
+					return raw
+				}
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 // RegisterStyle records a generated CSS rule block for a class name during the active render pass.

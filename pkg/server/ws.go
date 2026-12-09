@@ -132,6 +132,12 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 			return nil, errors.New("ws: frame too large")
 		}
 
+		// RFC 6455 section 5.1: client-to-server frames must be masked.
+		if !masked {
+			_ = ws.writeFrame(0x8, []byte{0x03, 0xEA})
+			return nil, errors.New("ws: unmasked client frame")
+		}
+
 		payload := make([]byte, payloadLen)
 		if _, err := io.ReadFull(ws.br, payload); err != nil {
 			return nil, err
