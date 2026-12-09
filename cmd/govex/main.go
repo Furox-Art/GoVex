@@ -30,6 +30,12 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
+	case "init":
+		if err := runInit(args[1:]); err != nil {
+			cli.PrintBuildError("Init Error", err)
+			return 1
+		}
+
 	case "dev":
 		dir := "."
 		port := 3000
@@ -137,6 +143,7 @@ func printUsage() {
 	fmt.Println(`GoVex — Fullstack Go-First UI Framework (Compiler: Vex, Files: .gox)
 
 Usage:
+  govex init [dir] [--template app|minimal] [--force] Scaffold a new GoVex starter project
   govex dev [dir] [--port 3000]                    Start dev server with live reload & zero-downtime proxy
   govex check [dir]                                Check project sources without building a binary
   govex build [dir] [-o <binary>]                  Compile .gox files with Vex and build a single native binary
@@ -144,6 +151,70 @@ Usage:
   govex parse <file.gox> [--json]                  Parse a .gox file and inspect its AST & resolved imports
   govex compile <file.gox> [--out <dir>] [--stdout] Compile a .gox file to Go using Vex
   govex version                                    Print the GoVex CLI version`)
+}
+
+func runInit(args []string) error {
+	dir := "."
+	hasDir := false
+	tmpl := ""
+	force := false
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--force" || arg == "-f":
+			force = true
+		case arg == "--template" || arg == "-t":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return fmt.Errorf("usage: govex init [dir] [--template app|minimal] [--force]")
+			}
+			i++
+			tmpl = args[i]
+		case strings.HasPrefix(arg, "--template="):
+			tmpl = strings.TrimPrefix(arg, "--template=")
+			if strings.TrimSpace(tmpl) == "" {
+				return fmt.Errorf("usage: govex init [dir] [--template app|minimal] [--force]")
+			}
+		case strings.HasPrefix(arg, "-t="):
+			tmpl = strings.TrimPrefix(arg, "-t=")
+			if strings.TrimSpace(tmpl) == "" {
+				return fmt.Errorf("usage: govex init [dir] [--template app|minimal] [--force]")
+			}
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown flag %q\nusage: govex init [dir] [--template app|minimal] [--force]", arg)
+		default:
+			if hasDir {
+				return fmt.Errorf("unexpected extra argument %q\nusage: govex init [dir] [--template app|minimal] [--force]", arg)
+			}
+			dir = arg
+			hasDir = true
+		}
+	}
+
+	res, err := cli.InitProject(cli.InitOptions{
+		Dir:      dir,
+		Template: tmpl,
+		Force:    force,
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("  %s %s %s\n",
+		cli.BoldGreen("✓ Initialized"),
+		cli.Bold(res.Dir),
+		cli.Dim(fmt.Sprintf("(template: %s, module: %s)", res.Template, res.Module)))
+	for _, rel := range res.Files {
+		fmt.Printf("    %s %s\n", cli.Green("+"), rel)
+	}
+	fmt.Println()
+	if dir != "." {
+		fmt.Printf("  Next steps:\n    cd %s\n    govex dev\n", dir)
+	} else {
+		fmt.Println("  Next steps:\n    govex dev")
+	}
+	fmt.Println("    govex check\n    govex build")
+	return nil
 }
 
 func runCheck(args []string) error {
