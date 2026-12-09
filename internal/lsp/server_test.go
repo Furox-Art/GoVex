@@ -834,6 +834,10 @@ routes {
 	if diags := ValidateDocument(appPath, conflictApp); !diags.ContainsCode("E042") {
 		t.Fatalf("expected E042 diagnostic on conflicting route params, got: %+v", diags)
 	}
+	badPathsApp := strings.Replace(appSrc, `title = "Studio"`, "title = \"Studio\"\n\tsrc = \"./missingCore\"\n\tstatic = \"./missingPublic\"", 1)
+	if diags := ValidateDocument(appPath, badPathsApp); !diags.ContainsCode("E043") {
+		t.Fatalf("expected E043 diagnostic on missing src/static dirs, got: %+v", diags)
+	}
 
 	// 3. Completions inside app {}, routes {}, from "admin" use { }, and import ()
 	srv := NewServer(strings.NewReader(""), io.Discard)

@@ -279,3 +279,4 @@ Vex validates `_app.gox` and `mod __route__` files at build time and in the LSP:
 | `E040` | A page component expects a route parameter that is missing from its route pattern.                       |
 | `E041` | Unknown route/layout component, unsupported route parameter type, or invalid parameter on a layout.      |
 | `E042` | Conflicting or duplicate route patterns within the same `routes` block.                                  |
+| `E043` | Configured `app.src` or `app.static` path does not exist or is not a directory.                          |

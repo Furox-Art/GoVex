@@ -268,3 +268,23 @@ Thanks for considering contributing to GoVex.
 - Looking for a first task? See the issues labelled [`good first issue`](https://github.com/newoxanamerym/GoVex/labels/good%20first%20issue) and [`help wanted`](https://github.com/newoxanamerym/GoVex/labels/help%20wanted).
 - New examples, documentation fixes and bug reports are all welcome.
 - Licensed under the [MIT License](LICENSE).
+
+---
+
+## Contributors
+
+A huge thank you to everyone who has contributed code, tests, bug fixes, documentation, examples, and feedback to GoVex. Every PR and issue review pushes this project forward!
+
+[![GoVex Contributors](https://contrib.rocks/image?repo=newoxanamerym/GoVex)](https://github.com/newoxanamerym/GoVex/graphs/contributors)
+
+### Community & Core Contributors
+
+- [@FranklinNexus](https://github.com/FranklinNexus): `govex check` command and CLI subcommand test suite ([#39](https://github.com/newoxanamerym/GoVex/pull/39), [#40](https://github.com/newoxanamerym/GoVex/pull/40))
+- [@mrigankad](https://github.com/mrigankad): `MountTestRouter` in-memory router testing harness and routing test guide ([#41](https://github.com/newoxanamerym/GoVex/pull/41))
+- [@suirindo](https://github.com/suirindo): in-memory component testing harness (`MountTestComponent`) ([#27](https://github.com/newoxanamerym/GoVex/pull/27))
+- [@risoweb](https://github.com/risoweb): `internal/diag` unit test suite ([#31](https://github.com/newoxanamerym/GoVex/pull/31))
+- [@friedman-max](https://github.com/friedman-max): portable generated Go module versions ([#18](https://github.com/newoxanamerym/GoVex/pull/18))
+- [@zetad2](https://github.com/zetad2): compiler modularization, WebSocket origin validation and context propagation, documentation, and landing example ([#1](https://github.com/newoxanamerym/GoVex/pull/1), [#8](https://github.com/newoxanamerym/GoVex/pull/8), [#10](https://github.com/newoxanamerym/GoVex/pull/10))
+- Core & early contributors: [@newoxanamerym](https://github.com/newoxanamerym), [@supper-coder](https://github.com/supper-coder), [@iDevo-ll](https://github.com/iDevo-ll), [@loanhakim](https://github.com/loanhakim)
+
+Want to see your name and avatar here? Pick any [`good first issue`](https://github.com/newoxanamerym/GoVex/labels/good%20first%20issue) or [`help wanted`](https://github.com/newoxanamerym/GoVex/labels/help%20wanted) issue, report a bug, or share an idea!
