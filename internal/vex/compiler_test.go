@@ -727,6 +727,7 @@ func TestCompileAppManifestSubRouterAndDiagnostics(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, "core", "pages"), 0o755)
 	_ = os.MkdirAll(filepath.Join(dir, "core", "layouts"), 0o755)
 	_ = os.MkdirAll(filepath.Join(dir, "core", "admin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "public"), 0o755)
 
 	_ = os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map {
 	root    -> "./_app.gox"
@@ -864,5 +865,23 @@ routes {
 }`
 	if _, err := CompileSource(conflictApp, opts); err == nil || !strings.Contains(err.Error(), "E042") {
 		t.Fatalf("expected E042 for conflicting route params, got: %v", err)
+	}
+
+	// 6. E043: nonexistent app.src and app.static directories
+	badPathsApp := `mod __app__
+from "pages" use { Home }
+app {
+	lang   = "en"
+	src    = "./NoExistcore"
+	static = "./noPublic"
+}
+routes {
+	"/" -> Home
+}`
+	_, err = CompileSource(badPathsApp, opts)
+	if err == nil || !strings.Contains(err.Error(), "E043") ||
+		!strings.Contains(err.Error(), `app.src directory "./NoExistcore"`) ||
+		!strings.Contains(err.Error(), `app.static directory "./noPublic"`) {
+		t.Fatalf("expected E043 diagnostics for missing src and static dirs, got: %v", err)
 	}
 }
