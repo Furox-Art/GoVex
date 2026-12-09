@@ -1,0 +1,281 @@
+# Routing and Multi-Page Apps
+
+GoVex includes a zero-dependency, standard-library radix-tree router (`govex/router`, backed by `pkg/router`), declarative app manifests (`_app.gox`), persistent layouts (`<router.Outlet />`), modular sub-routers (`mod __route__`), native Go route guards, and bundled static assets.
+
+Run the complete multi-page example in [`examples/studio`](../examples/studio):
+
+```bash
+go run ./cmd/govex dev examples/studio --port 6543
+```
+
+---
+
+## 1. App Manifest (`_app.gox` / `mod __app__`)
+
+Multi-page projects use `_app.gox` at the project root as their entrypoint (instead of `core/App.gox`). It declares the HTML shell metadata, static directory, and route tree:
+
+```go
+mod __app__
+
+from "pages"   use { Home, About, ProjectList, ProjectNew, ProjectDetail, ProjectEdit, Docs, NotFound }
+from "layouts" use { Main }
+from "admin"   use { AdminRoutes }
+
+app {
+    lang          = "en"
+    title         = "GoVex Studio"
+    titleTemplate = "%s | GoVex Studio"
+    src           = "./core"
+    static        = "./public"
+
+    head (
+        <link rel="icon" href="/favicon.svg" />
+        <meta name="description" content="Multi-page radix-tree routing, persistent layouts, and responsive styles in pure Go." />
+        <meta name="theme-color" content="#171c18" />
+    )
+}
+```
+
+### `app { ... }` configuration fields
+
+| Field           | Purpose                                                                                             |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `lang`          | Sets the `<html lang="...">` attribute on SSR responses.                                            |
+| `title`         | Default document title when a route does not call `nav.SetTitle(...)`.                              |
+| `titleTemplate` | Format string using `%s` to wrap page titles (e.g. `"Projects"` becomes `"Projects \| GoVex Studio"`). |
+| `src`           | Source root directory for project `.gox` / Go modules (e.g. `"./core"`).                            |
+| `static`        | Directory of static files served at `/...` in `govex dev` and embedded via `//go:embed` in `govex build`. |
+| `head (...)`    | Raw HTML tags injected into `<head>` (links, meta tags, favicons, fonts).                           |
+
+---
+
+## 2. Route Declarations (`routes { ... }`)
+
+Routes match URL segments using radix-tree precedence:
+
+1. **Static segments** (`/projects/new`) take highest priority.
+2. **Named parameters** (`/{id}`) match a single path segment.
+3. **Catch-all wildcards** (`/{path...}`) match the remainder of the path.
+
+You can also group routes under a path prefix, declare redirects with `=>`, and define a 404 fallback with `_`:
+
+```go
+routes {
+    layout Main
+
+    "/"               -> Home
+    "/about"          -> About
+
+    "/projects" {
+        "/"           -> ProjectList
+        "/new"        -> ProjectNew
+        "/{id}"       -> ProjectDetail
+        "/{id}/edit"  -> ProjectEdit
+    }
+
+    "/admin"          -> AdminRoutes
+    "/docs/{path...}" -> Docs
+
+    "/home"           => "/"
+    _                 -> NotFound
+}
+```
+
+- **Redirects (`=>`)**: Redirects return HTTP `302` on initial SSR requests and transition cleanly over WebSocket during SPA navigation.
+- **Fallback (`_`)**: Renders the fallback component (for example `NotFound`) inside the active layout and sends HTTP status `404` on initial SSR requests.
+
+---
+
+## 3. Persistent Layouts & `<router.Outlet />`
+
+Declaring `layout Main` in a `routes` block keeps `Main` mounted across route changes while swapping only the matched child route inside `<router.Outlet />`. Local `state` inside `Main` survives SPA navigation.
+
+```go
+mod layouts
+
+from "ui" use { Navbar }
+
+import (
+    "govex/router"
+    "govex/styles"
+)
+
+export component Main() {
+    state shellClicks = 0
+
+    return (
+        <div>
+            <Navbar shellClicks={shellClicks} />
+            <main>
+                <router.Outlet />
+            </main>
+            <footer>
+                <span>Persistent layout state (clicks: {shellClicks})</span>
+                <button type="button" onClick={() => shellClicks++}>Increment</button>
+            </footer>
+        </div>
+    )
+}
+```
+
+Layout components cannot require non-injection parameters; they may accept only optional `*router.Nav` or `*runtime.Context` parameters.
+
+---
+
+## 4. Navigation (`<router.Link>` and `*router.Nav`)
+
+### Declarative links with `<router.Link>`
+
+Internal links render an `<a>` tag wired for History API (`pushState` / `replaceState`) and WebSocket DOM morphing without a full page reload. When active, `<router.Link>` automatically sets `aria-current="page"`:
+
+```go
+<router.Link to="/projects" style={linkStyle} activeStyle={activeStyle}>Projects</router.Link>
+<router.Link to="/projects" class="nav-link" activeClass="is-active" replace={true}>Projects</router.Link>
+```
+
+Supported props on `<router.Link>`:
+- `to` (`string`): Target path (defaults to `"/"`). External URLs (`http://`, `https://`, `//`, `mailto:`, `tel:`), `#` anchors, and links with `target` behave as standard browser links.
+- `class`, `activeClass` (`string`): Base CSS class and extra class added when the link is active.
+- `style`, `activeStyle` (`any`): Typed `styles.Style` or inline style applied by default or when active.
+- `replace` (`bool`): Uses `history.replaceState` instead of `pushState`.
+- `target` (`string`): Standard `target` attribute (for example `"_blank"`).
+
+### Programmatic navigation & route state with `*router.Nav`
+
+Any routed component can declare `nav *router.Nav` in its parameter list to read route info, inspect query strings, update the document title, or navigate from Go event handlers:
+
+```go
+mod pages
+
+import "govex/router"
+
+export component ProjectList(nav *router.Nav) {
+    nav.SetTitle("Projects")
+    filter := nav.Query("q")
+
+    return (
+        <section>
+            <h1>Projects</h1>
+            <p>Current path: {nav.Path()} (filter: {filter})</p>
+            <button type="button" onClick={() => nav.Go("/projects/field-notes")}>
+                Open Field Notes
+            </button>
+        </section>
+    )
+}
+```
+
+Available `*router.Nav` methods:
+- `Go(target string)`: Push a new route into browser history and re-render.
+- `Replace(target string)`: Replace the current history entry and re-render.
+- `Path() string`: Normalized current route path.
+- `Query(key string) string` / `QueryValues() url.Values`: Current URL query parameters.
+- `IsActive(target string) bool`: Matches `"/"` strictly and other targets by exact path or subpath (`target + "/..."`).
+- `SetTitle(title string)`: Updates `<title>` for both SSR and SPA updates (wrapped by `titleTemplate` if configured).
+- `Context() *runtime.Context`: Returns the underlying runtime `Context`.
+
+---
+
+## 5. Typed Route Parameters
+
+Route parameters declared in patterns like `"/projects/{id}"` or `"/users/{id}"` are passed directly as Go parameters to the matched component:
+
+```go
+export component ProjectDetail(nav *router.Nav, id string) {
+    nav.SetTitle("Project " + id)
+    return <h1>Project: {id}</h1>
+}
+```
+
+Supported parameter types in routed page components:
+- `string`
+- `int`
+- `int64`
+- `*router.Nav` (injected automatically)
+- `*runtime.Context` (injected automatically)
+
+If a route expects an `int` or `int64` parameter and the URL segment fails numeric parsing, the route falls through cleanly to the 404 fallback.
+
+---
+
+## 6. Modular Sub-Routers (`mod __route__`)
+
+Feature folders can encapsulate their own layouts, guards, and sub-routes in a `mod __route__` file:
+
+```go
+// core/admin/router.gox
+mod __route__
+
+from "admin_pages"   use { Dashboard, UserList, UserDetail }
+from "admin_layouts" use { AdminShell }
+
+import "studio/core/auth"
+
+export routes AdminRoutes {
+    layout AdminShell
+    guard  auth.RequireAdmin
+
+    "/"           -> Dashboard
+    "/users"      -> UserList
+    "/users/{id}" -> UserDetail
+}
+```
+
+Connect the exported route group in `_app.gox` via `from "<alias>" use { AdminRoutes }` and mount it at a prefix such as `"/admin" -> AdminRoutes`. Nested `<router.Outlet />` calls chain cleanly from outer layouts (`Main`) to inner layouts (`AdminShell`) to the matched page (`UserDetail`).
+
+---
+
+## 7. Native Go Route Guards
+
+Guards are ordinary Go functions with the signature:
+
+```go
+func(ctx context.Context) (redirect string, ok bool)
+```
+
+Example from [`examples/studio/core/auth/guard.go`](../examples/studio/core/auth/guard.go):
+
+```go
+package auth
+
+import (
+    "context"
+    "sync/atomic"
+)
+
+var adminEnabled atomic.Bool
+
+func init() {
+    adminEnabled.Store(true)
+}
+
+func RequireAdmin(_ context.Context) (redirect string, ok bool) {
+    if !adminEnabled.Load() {
+        return "/about?guard=blocked", false
+    }
+    return "", true
+}
+```
+
+Guards execute on both initial HTTP SSR requests (issuing an HTTP redirect to `redirect`) and SPA WebSocket navigation (updating the URL and rendering the redirect target).
+
+---
+
+## 8. Static Assets
+
+Set `static = "./public"` inside `app { ... }` to expose static assets such as `/favicon.svg`, images, or fonts:
+
+- During `govex dev`, files in the `static` directory are served directly with live updates.
+- During `govex build`, the generated standalone Go binary embeds the `static` directory with `//go:embed`, preserving zero-dependency single-binary deployment.
+
+---
+
+## 9. Compile-Time Router Diagnostics
+
+Vex validates `_app.gox` and `mod __route__` files at build time and in the LSP:
+
+| Code   | Meaning                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------- |
+| `E040` | A page component expects a route parameter that is missing from its route pattern.                       |
+| `E041` | Unknown route/layout component, unsupported route parameter type, or invalid parameter on a layout.      |
+| `E042` | Conflicting or duplicate route patterns within the same `routes` block.                                  |

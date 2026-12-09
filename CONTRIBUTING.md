@@ -8,7 +8,7 @@ Thank you for your interest in contributing to GoVex. GoVex is an early-stage pr
 
 The CLI, compiler (`internal/parser`, `internal/vex`), LSP (`internal/lsp`), runtime (`pkg/runtime`), server (`pkg/server`), and styling engine (`pkg/styles`) rely strictly on the **Go standard library**. Avoid introducing third-party runtime dependencies unless clearly justified and discussed in an issue first.
 
-Note that `pkg/embed.go` embeds `pkg/runtime`, `pkg/server`, and `pkg/styles` into standalone CLI binaries. Any changes in those packages must remain self-contained and build cleanly in isolation (verified by `TestEmbeddedSDKStandaloneBuild`).
+Note that `pkg/embed.go` embeds `pkg/router`, `pkg/runtime`, `pkg/server`, and `pkg/styles` into standalone CLI binaries. Any changes in those packages must remain self-contained and build cleanly in isolation (verified by `TestEmbeddedSDKStandaloneBuild`).
 
 ---
 
@@ -25,10 +25,11 @@ internal/parser  ->  internal/vex  ->  pkg/runtime  ->  pkg/server (+ client.js)
 - `internal/parser`: Tokenizes `.gox` files (`mod`, `from`, `import`, `component`, `state`, HTML/JSX, `@go`, `@js`, `@style`).
 - `internal/modfile`: Parses and validates `_mod.gox` / `_mods.gox` path aliases.
 - `internal/vex`: Validates imports and module cycles (`E001`–`E032`), generates Go source, and emits `WriteClassAndStyle` / event hooks.
+- `pkg/router`: Radix-tree multi-page router, persistent layout chains, `<router.Link>`, `<router.Outlet />`, and `*router.Nav`.
 - `pkg/runtime`: Manages `Context`, child component reconciliation, state binders, and compiled responsive CSS tracking.
 - `pkg/server`: Serves SSR HTML, WebSocket state patching (`ws.go`), and DOM morphing (`client.js`).
 - `pkg/styles`: Typed CSS structs (`Style`), `CompileClass()`, responsive breakpoints, pseudo-states, `@container` rules, and layout helpers.
-- `internal/cli`: Incremental builder, `.gox/_sdk` extraction, and hot-reload dev proxy (`gox dev`).
+- `internal/cli`: Incremental builder, `.gox/_sdk` extraction, and hot-reload dev proxy (`govex dev`).
 - `internal/lsp`: Built-in LSP server and line-preserving Go shadow translator.
 
 ---
@@ -61,11 +62,12 @@ go run ./cmd/govex dev examples/taskboard --port 3000
 
 If you are looking for a first contribution, here are high-impact areas:
 
-- **Multi-page routing**: File-based or programmatic routing in `pkg/server` and Vex code generation.
-- **Typed CSS coverage (`pkg/styles`)**: Additional layout properties (`Position`, `ZIndex`, `Overflow`, CSS transitions/animations) and unit tests.
+- **Router & CLI testing (`pkg/router`, `cmd/govex`, `internal/cli`, `pkg/server/ws.go`)**: In-memory router test harness (`MountTestRouter`), CLI/RFC 6455 unit tests, and dev-server tests.
+- **CLI & router UX (`cmd/govex`, `pkg/router`, `pkg/server/client.js`)**: Project scaffolding (`govex init`), fast compile checks (`govex check`), scroll restoration, `#hash` anchors, and `<router.Link exact={...} />`.
+- **Typed CSS coverage (`pkg/styles`)**: Additional layout properties (`Position`, `ZIndex`, `Overflow`, `BoxSizing`) and unit tests.
 - **DOM morphing (`pkg/server/client.js`)**: Edge cases for keyed elements, focus preservation, form controls, and SVG attributes.
-- **LSP enhancements (`internal/lsp`)**: Code actions / quick fixes (`E001`–`E032`), better `@js(...)` JS diagnostics, and workspace symbol search.
-- **Cross-platform CI & tests**: End-to-end WebSocket / browser integration tests and Windows/macOS path edge cases.
+- **LSP & editor ecosystem (`internal/lsp`, `docs/`)**: Code actions / quick fixes (`E001`–`E032`), better `@js(...)` diagnostics, and setup guides for Neovim, Zed, and Helix.
+- **Persistence & deployment guides (`examples/`, `docs/`)**: Durable store examples and reverse-proxy deployment guides (Docker, Caddy, Nginx).
 
 ---
 

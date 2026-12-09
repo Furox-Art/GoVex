@@ -112,29 +112,36 @@ Multi-page apps define their HTML shell, static asset directory, and route tree 
 ```go
 mod __app__
 
+from "pages"   use { Home, ProjectDetail, Docs, NotFound }
+from "layouts" use { Main }
+from "admin"   use { AdminRoutes }
+
 app {
-    lang: "en"
-    title: "%s | GoVex Studio"
-    static: "./public"
+    lang          = "en"
+    title         = "GoVex Studio"
+    titleTemplate = "%s | GoVex Studio"
+    static        = "./public"
+
     head (
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     )
 }
 
 routes {
-    layout Main {
-        "/" -> Home
-        "/projects/{id}" -> ProjectDetail
-        "/docs/{path...}" -> DocsPage
-        use AdminRoutes at "/admin"
-        fallback -> NotFound
-    }
+    layout Main
+
+    "/"               -> Home
+    "/projects/{id}"  -> ProjectDetail
+    "/docs/{path...}" -> Docs
+    "/admin"          -> AdminRoutes
+    "/home"           => "/"
+    _                 -> NotFound
 }
 ```
 
 ![GoVex routing highlights: dynamic params with local state, nested mod __route__ sub-routers, native Go route guards, and SSR 404 fallback](docs/media/routing-highlights.png)
 
-_See the complete runnable project in [`examples/studio`](examples/studio)._
+_See the [Routing and Multi-Page Apps](docs/routing.md) guide and the complete runnable project in [`examples/studio`](examples/studio)._
 
 ---
 
@@ -216,12 +223,14 @@ Components are exported with `export component`, imported with `from "<module>" 
 
 ## Documentation
 
-| Document                                                        | Topic                                                                           |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [Getting Started](docs/getting-started.md)                      | Installation, CLI commands, project layout, and VS Code setup                   |
-| [Syntax and Imports](docs/syntax-and-imports.md)                | `.gox` structure, `_mod.gox`, `@go`/`@js`/`@style`, reactivity, diagnostics     |
-| [Styling and Responsive Design](docs/styling-and-responsive.md) | `govex/styles`, breakpoints, states, container queries, zero-JS CSS pipeline    |
-| [Architecture](docs/architecture.md)                            | Compiler pipeline, embedded SDK, runtime reconciliation, WebSocket & LSP design |
+| Document                                                        | Topic                                                                                     |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [Getting Started](docs/getting-started.md)                      | Installation, CLI commands, project layout, and VS Code setup                             |
+| [Syntax and Imports](docs/syntax-and-imports.md)                | `.gox` structure, `_mod.gox`, `@go`/`@js`/`@style`, reactivity, diagnostics               |
+| [Routing and Multi-Page Apps](docs/routing.md)                  | `_app.gox`, radix-tree routes, persistent layouts, `mod __route__`, guards, static assets |
+| [Styling and Responsive Design](docs/styling-and-responsive.md) | `govex/styles`, breakpoints, states, container queries, zero-JS CSS pipeline              |
+| [Testing Components](docs/testing-components.md)                | In-memory component testing harness, bound inputs, handlers, and `@js` stubs              |
+| [Architecture](docs/architecture.md)                            | Compiler pipeline, embedded SDK, runtime reconciliation, WebSocket & LSP design           |
 
 ---
 
