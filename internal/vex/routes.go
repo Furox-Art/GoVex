@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -94,7 +95,64 @@ func (c *compiler) emitRouterLink(w *bytes.Buffer, el *parser.ElementNode) error
 	return err
 }
 
+func (c *compiler) validateAppConfig(cfg *parser.AppConfig) diag.List {
+	if cfg == nil {
+		return nil
+	}
+	baseDir := c.opts.ProjectDir
+	if baseDir == "" {
+		baseDir = c.opts.SourceDir
+	}
+	if baseDir == "" {
+		return nil
+	}
+
+	var errs diag.List
+	checkDir := func(field, relPath string, fieldLine int) {
+		if strings.TrimSpace(relPath) == "" {
+			return
+		}
+		abs := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relPath)))
+		line := fieldLine
+		if line <= 0 {
+			line = cfg.Line
+		}
+		if line <= 0 {
+			line = 1
+		}
+		info, err := os.Stat(abs)
+		if err != nil {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     line,
+				Code:     "E043",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("app.%s directory %q does not exist", field, relPath),
+				Hints:    []string{fmt.Sprintf("resolved to %s; create the directory or update `%s` in _app.gox", abs, field)},
+			})
+			return
+		}
+		if !info.IsDir() {
+			errs = append(errs, diag.Diagnostic{
+				File:     c.diagFile(),
+				Line:     line,
+				Code:     "E043",
+				Severity: diag.Error,
+				Message:  fmt.Sprintf("app.%s path %q is not a directory", field, relPath),
+				Hints:    []string{fmt.Sprintf("resolved to %s; point `%s` to a valid directory", abs, field)},
+			})
+		}
+	}
+
+	checkDir("src", cfg.Src, cfg.SrcLine)
+	checkDir("static", cfg.Static, cfg.StaticLine)
+	return errs
+}
+
 func (c *compiler) emitAppConfig(cfg *parser.AppConfig) error {
+	if errs := c.validateAppConfig(cfg); len(errs) > 0 {
+		return errs
+	}
 	headHTML, err := renderStaticHeadHTML(cfg.Head)
 	if err != nil {
 		return err
