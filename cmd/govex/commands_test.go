@@ -50,7 +50,7 @@ func TestCLIUsageAndVersion(t *testing.T) {
 	}
 	for _, arg := range []string{"help", "-h", "--help"} {
 		code, out, errOut := invokeCLI(t, arg)
-		if code != 0 || !strings.Contains(out, "govex parse <file.gox>") || errOut != "" {
+		if code != 0 || !strings.Contains(out, "govex init [dir]") || !strings.Contains(out, "govex parse <file.gox>") || errOut != "" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q", arg, code, out, errOut)
 		}
 	}
@@ -133,5 +133,59 @@ func TestCLIParseAndCompile(t *testing.T) {
 	}
 	if string(saved) != source {
 		t.Error("--out and --stdout produced different Go source")
+	}
+}
+
+func TestCLIInit(t *testing.T) {
+	base := t.TempDir()
+	appDir := filepath.Join(base, "demo-app")
+
+	code, out, errOut := invokeCLI(t, "init", appDir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("govex init %s failed: exit=%d stderr=%q", appDir, code, errOut)
+	}
+	if !strings.Contains(out, "_app.gox") || !strings.Contains(out, "govex dev") {
+		t.Fatalf("unexpected init output:\n%s", out)
+	}
+
+	code, _, errOut = invokeCLI(t, "check", appDir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("govex check %s failed: exit=%d stderr=%q", appDir, code, errOut)
+	}
+
+	// Refuse overwrite without --force
+	code, _, errOut = invokeCLI(t, "init", appDir)
+	if code == 0 || !strings.Contains(errOut, "--force") {
+		t.Fatalf("expected second govex init without --force to fail, got exit=%d stderr=%q", code, errOut)
+	}
+
+	// --force succeeds
+	code, _, errOut = invokeCLI(t, "init", appDir, "--force")
+	if code != 0 || errOut != "" {
+		t.Fatalf("govex init --force failed: exit=%d stderr=%q", code, errOut)
+	}
+
+	// --template minimal
+	miniDir := filepath.Join(base, "mini-app")
+	code, out, errOut = invokeCLI(t, "init", miniDir, "--template", "minimal")
+	if code != 0 || errOut != "" || !strings.Contains(out, "core/styles/app.css") {
+		t.Fatalf("govex init --template minimal failed: exit=%d out=%q err=%q", code, out, errOut)
+	}
+	code, _, errOut = invokeCLI(t, "check", miniDir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("govex check %s failed: exit=%d stderr=%q", miniDir, code, errOut)
+	}
+
+	// Argument validation errors
+	for _, badArgs := range [][]string{
+		{"init", "--bogus"},
+		{"init", "--template"},
+		{"init", "--template=unknown"},
+		{"init", filepath.Join(base, "one"), filepath.Join(base, "two")},
+	} {
+		code, _, errOut = invokeCLI(t, badArgs...)
+		if code == 0 || errOut == "" {
+			t.Errorf("%v: expected non-zero exit with error message, got exit=%d stderr=%q", badArgs, code, errOut)
+		}
 	}
 }
