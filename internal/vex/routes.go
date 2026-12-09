@@ -99,27 +99,43 @@ func (c *compiler) validateAppConfig(cfg *parser.AppConfig) diag.List {
 	if cfg == nil {
 		return nil
 	}
+
+	var errs diag.List
+	resolveLine := func(fieldLine int) int {
+		if fieldLine > 0 {
+			return fieldLine
+		}
+		if cfg.Line > 0 {
+			return cfg.Line
+		}
+		return 1
+	}
+
+	if tr := strings.ToLower(strings.TrimSpace(cfg.Transitions)); tr != "" && tr != "none" && tr != "fade" && tr != "slide" {
+		errs = append(errs, diag.Diagnostic{
+			File:     c.diagFile(),
+			Line:     resolveLine(cfg.TransitionsLine),
+			Code:     "E043",
+			Severity: diag.Error,
+			Message:  fmt.Sprintf("invalid app.transitions mode %q", cfg.Transitions),
+			Hints:    []string{`use "none" (default), "fade", or "slide"`},
+		})
+	}
+
 	baseDir := c.opts.ProjectDir
 	if baseDir == "" {
 		baseDir = c.opts.SourceDir
 	}
 	if baseDir == "" {
-		return nil
+		return errs
 	}
 
-	var errs diag.List
 	checkDir := func(field, relPath string, fieldLine int) {
 		if strings.TrimSpace(relPath) == "" {
 			return
 		}
 		abs := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relPath)))
-		line := fieldLine
-		if line <= 0 {
-			line = cfg.Line
-		}
-		if line <= 0 {
-			line = 1
-		}
+		line := resolveLine(fieldLine)
 		info, err := os.Stat(abs)
 		if err != nil {
 			errs = append(errs, diag.Diagnostic{
@@ -165,6 +181,10 @@ func (c *compiler) emitAppConfig(cfg *parser.AppConfig) error {
 	if lang == "" {
 		lang = "en"
 	}
+	transitions := strings.ToLower(strings.TrimSpace(cfg.Transitions))
+	if transitions == "" {
+		transitions = "none"
+	}
 
 	c.buf.WriteString("// AppDocConfig describes the HTML shell and paths configured in `_app.gox`.\n")
 	c.buf.WriteString("type AppDocConfig struct {\n")
@@ -173,6 +193,7 @@ func (c *compiler) emitAppConfig(cfg *parser.AppConfig) error {
 	c.buf.WriteString("\tTitleTemplate string\n")
 	c.buf.WriteString("\tSrc           string\n")
 	c.buf.WriteString("\tStatic        string\n")
+	c.buf.WriteString("\tTransitions   string\n")
 	c.buf.WriteString("\tHeadHTML      string\n")
 	c.buf.WriteString("}\n\n")
 	c.buf.WriteString("// AppConfig returns the compiled `app { ... }` manifest settings.\n")
@@ -183,6 +204,7 @@ func (c *compiler) emitAppConfig(cfg *parser.AppConfig) error {
 	fmt.Fprintf(&c.buf, "\t\tTitleTemplate: %q,\n", cfg.TitleTemplate)
 	fmt.Fprintf(&c.buf, "\t\tSrc:           %q,\n", srcDir)
 	fmt.Fprintf(&c.buf, "\t\tStatic:        %q,\n", cfg.Static)
+	fmt.Fprintf(&c.buf, "\t\tTransitions:   %q,\n", transitions)
 	fmt.Fprintf(&c.buf, "\t\tHeadHTML:      %q,\n", headHTML)
 	c.buf.WriteString("\t}\n")
 	c.buf.WriteString("}\n")

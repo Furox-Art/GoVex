@@ -42,24 +42,51 @@ type App struct {
 	StaticDir      string
 	StaticFS       fs.FS
 	Factory        ComponentFactory
-	Router             *goxrouter.Tree
-	DevMode            bool
-	DisableTransitions bool                      // Disables automatic View Transitions crossfade on SPA route changes
-	CheckOrigin        func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
-	MaxSessions        int                       // Maximum concurrent WebSocket sessions (<= 0 means unlimited)
-	CSP                string                    // Optional Content-Security-Policy response header
-	activeSessions     atomic.Int64
-	mux                *http.ServeMux
+	Router         *goxrouter.Tree
+	DevMode        bool
+	Transitions    string                    // Page transition mode on SPA route changes: "none" (default), "fade", or "slide"
+	CheckOrigin    func(r *http.Request) bool // Optional WebSocket Origin validator (defaults to strict same-origin)
+	MaxSessions    int                       // Maximum concurrent WebSocket sessions (<= 0 means unlimited)
+	CSP            string                    // Optional Content-Security-Policy response header
+	activeSessions atomic.Int64
+	mux            *http.ServeMux
 }
 
 const (
-	defaultMaxSessions       = 4096
-	defaultViewTransitionCSS = `::view-transition-old(root){animation:gox-vt-out 150ms cubic-bezier(.4,0,1,1) both}
-::view-transition-new(root){animation:gox-vt-in 210ms cubic-bezier(.22,1,.36,1) both}
-@keyframes gox-vt-out{from{opacity:1}to{opacity:0}}
-@keyframes gox-vt-in{from{opacity:0}to{opacity:1}}
+	defaultMaxSessions     = 4096
+	fadeViewTransitionCSS  = `::view-transition-old(root){animation:gox-vt-fade-out 150ms cubic-bezier(.4,0,1,1) both}
+::view-transition-new(root){animation:gox-vt-fade-in 210ms cubic-bezier(.22,1,.36,1) both}
+@keyframes gox-vt-fade-out{from{opacity:1}to{opacity:0}}
+@keyframes gox-vt-fade-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){::view-transition-old(root),::view-transition-new(root){animation:none}}`
+	slideViewTransitionCSS = `::view-transition-old(root){animation:gox-vt-slide-out 170ms cubic-bezier(.4,0,1,1) both}
+::view-transition-new(root){animation:gox-vt-slide-in 240ms cubic-bezier(.22,1,.36,1) both}
+@keyframes gox-vt-slide-out{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(-14px)}}
+@keyframes gox-vt-slide-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){::view-transition-old(root),::view-transition-new(root){animation:none}}`
 )
+
+func normalizeTransitionMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "fade":
+		return "fade"
+	case "slide":
+		return "slide"
+	default:
+		return "none"
+	}
+}
+
+func viewTransitionCSS(mode string) string {
+	switch mode {
+	case "fade":
+		return fadeViewTransitionCSS
+	case "slide":
+		return slideViewTransitionCSS
+	default:
+		return ""
+	}
+}
 
 // New creates a new GoX HTTP/WebSocket server for the given root component factory.
 func New(title string, factory ComponentFactory) *App {
@@ -293,12 +320,15 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	docTitle := a.formatTitle(ctx.CurrentTitle())
 	status := ctx.CurrentStatus()
 
+	transitionMode := normalizeTransitionMode(a.Transitions)
 	css := a.Styles
-	if a.Router != nil && !a.DisableTransitions {
-		if css != "" {
-			css = defaultViewTransitionCSS + "\n" + css
-		} else {
-			css = defaultViewTransitionCSS
+	if a.Router != nil {
+		if vtCSS := viewTransitionCSS(transitionMode); vtCSS != "" {
+			if css != "" {
+				css = vtCSS + "\n" + css
+			} else {
+				css = vtCSS
+			}
 		}
 	}
 	if styled, ok := comp.(goxrt.StyledComponent); ok {
@@ -314,8 +344,8 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if a.DevMode {
 		rootAttr += ` data-gox-dev="1"`
 	}
-	if a.DisableTransitions {
-		rootAttr += ` data-gox-transitions="0"`
+	if a.Router != nil && (transitionMode == "fade" || transitionMode == "slide") {
+		rootAttr += fmt.Sprintf(` data-gox-transitions=%q`, transitionMode)
 	}
 
 	extraHead := ""

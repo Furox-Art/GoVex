@@ -4,7 +4,8 @@
   if (!root) return;
 
   const isDev = root.getAttribute("data-gox-dev") === "1";
-  const transitionsEnabled = root.getAttribute("data-gox-transitions") !== "0";
+  const transitionMode = root.getAttribute("data-gox-transitions") || "none";
+  const transitionsEnabled = transitionMode === "fade" || transitionMode === "slide";
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   let ws = null;
   let retryDelay = 150;
@@ -92,7 +93,14 @@
           } else {
             applyPatch();
             if (typeof root.animate === "function") {
-              root.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+              const frames =
+                transitionMode === "slide"
+                  ? [
+                      { opacity: 0.72, transform: "translateX(12px)" },
+                      { opacity: 1, transform: "translateX(0)" },
+                    ]
+                  : [{ opacity: 0.72 }, { opacity: 1 }];
+              root.animate(frames, {
                 duration: 180,
                 easing: "cubic-bezier(0.22, 1, 0.36, 1)",
               });
