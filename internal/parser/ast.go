@@ -18,7 +18,9 @@ type AppConfig struct {
 	Title         string
 	TitleTemplate string
 	Src           string
+	SrcLine       int
 	Static        string
+	StaticLine    int
 	Head          []*ElementNode
 	Line          int
 }
