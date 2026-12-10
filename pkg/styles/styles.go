@@ -135,11 +135,11 @@ type Style struct {
 	Transition string
 	Animation  string
 
-	FontFamily  string
-	FontSize    string
-	FontWeight  string
-	TextAlign   string
-	LineHeight  string
+	FontFamily    string
+	FontSize      string
+	FontWeight    string
+	TextAlign     string
+	LineHeight    string
 	LetterSpacing string
 
 	ContainerType string
@@ -541,14 +541,14 @@ func (s Style) Merge(override Style) Style {
 		Transform:      pick(s.Transform, override.Transform),
 		Transition:     pick(s.Transition, override.Transition),
 		Animation:      pick(s.Animation, override.Animation),
-		FontFamily:    pick(s.FontFamily, override.FontFamily),
-		FontSize:      pick(s.FontSize, override.FontSize),
-		FontWeight:    pick(s.FontWeight, override.FontWeight),
-		TextAlign:     pick(s.TextAlign, override.TextAlign),
-		LineHeight:    pick(s.LineHeight, override.LineHeight),
-		LetterSpacing: pick(s.LetterSpacing, override.LetterSpacing),
-		ContainerType: pick(s.ContainerType, override.ContainerType),
-		ContainerName: pick(s.ContainerName, override.ContainerName),
+		FontFamily:     pick(s.FontFamily, override.FontFamily),
+		FontSize:       pick(s.FontSize, override.FontSize),
+		FontWeight:     pick(s.FontWeight, override.FontWeight),
+		TextAlign:      pick(s.TextAlign, override.TextAlign),
+		LineHeight:     pick(s.LineHeight, override.LineHeight),
+		LetterSpacing:  pick(s.LetterSpacing, override.LetterSpacing),
+		ContainerType:  pick(s.ContainerType, override.ContainerType),
+		ContainerName:  pick(s.ContainerName, override.ContainerName),
 		Sm:             mergeStylePtr(s.Sm, override.Sm),
 		Md:             mergeStylePtr(s.Md, override.Md),
 		Lg:             mergeStylePtr(s.Lg, override.Lg),
