@@ -295,6 +295,8 @@ A huge thank you to everyone who has contributed code, tests, bug fixes, documen
 
 ### Community & Core Contributors
 
+- [@ktwu1997](https://github.com/ktwu1997): `/_gox/client.js` ETag & stdlib gzip compression for SSR, keyboard/focus event delegation (`onKeyDown`, `onKeyUp`, `onFocus`, `onBlur`), and RFC 6455 WebSocket unit tests ([#61](https://github.com/newoxanamerym/GoVex/pull/61), [#62](https://github.com/newoxanamerym/GoVex/pull/62), [#63](https://github.com/newoxanamerym/GoVex/pull/63))
+- [@ryzetv7505](https://github.com/ryzetv7505): standard Go HTTP middleware (`App.Use`) and custom `Handle`/`HandleFunc` support on `server.App` ([#60](https://github.com/newoxanamerym/GoVex/pull/60))
 - [@FranklinNexus](https://github.com/FranklinNexus): `govex check` command and CLI subcommand test suite ([#39](https://github.com/newoxanamerym/GoVex/pull/39), [#40](https://github.com/newoxanamerym/GoVex/pull/40))
 - [@mrigankad](https://github.com/mrigankad): `MountTestRouter` in-memory router testing harness, routing test guide, `data-gox-state` connection status, and reconnect jitter ([#41](https://github.com/newoxanamerym/GoVex/pull/41), [#49](https://github.com/newoxanamerym/GoVex/pull/49))
 - [@suirindo](https://github.com/suirindo): in-memory component testing harness (`MountTestComponent`) ([#27](https://github.com/newoxanamerym/GoVex/pull/27))
