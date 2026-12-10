@@ -29,16 +29,19 @@ func Lint(file *parser.File, opts Options) diag.List {
 }
 
 func lintStaleDerived(comp *parser.Component, fileName string) diag.List {
-	if comp == nil || (len(comp.States) == 0 && len(comp.Derived) == 0) || comp.GoLogic == "" {
+	if comp == nil || (len(comp.States) == 0 && len(comp.Derived) == 0 && len(comp.Flows) == 0) || comp.GoLogic == "" {
 		return nil
 	}
 
-	reactiveNames := make(map[string]bool, len(comp.States)+len(comp.Derived))
+	reactiveNames := make(map[string]bool, len(comp.States)+len(comp.Derived)+len(comp.Flows))
 	for _, st := range comp.States {
 		reactiveNames[st.Name] = true
 	}
 	for _, d := range comp.Derived {
 		reactiveNames[d.Name] = true
+	}
+	for _, fl := range comp.Flows {
+		reactiveNames[fl.Name] = true
 	}
 
 	var warnings diag.List

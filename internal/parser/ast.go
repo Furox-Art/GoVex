@@ -106,6 +106,7 @@ type Component struct {
 	Params       []Param
 	States       []StateDecl
 	Derived      []DerivedDecl
+	Flows        []FlowDecl
 	JSCalls      []JSCall
 	Styles       []StyleBlock
 	EarlyReturns []EarlyReturn
@@ -136,6 +137,14 @@ type DerivedDecl struct {
 	Type string // Optional explicit type
 	Expr string // Go expression recomputed on every render
 	Line int
+}
+
+// FlowDecl represents `flow cart = store.Cart` or `derived flow count = store.CartCount`.
+type FlowDecl struct {
+	Name    string
+	Expr    string
+	Derived bool
+	Line    int
 }
 
 // JSCall represents `@js(...)` or `@js[ReturnType](...)`.

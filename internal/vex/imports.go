@@ -90,6 +90,8 @@ func ResolveBuiltinImport(path string) (string, bool) {
 		return "github.com/newoxanamerym/GoVex/pkg/server", true
 	case "govex/router", "govex/pkg/router", "gox/router", "gox/pkg/router":
 		return "github.com/newoxanamerym/GoVex/pkg/router", true
+	case "govex/flow", "govex/pkg/flow", "gox/flow", "gox/pkg/flow":
+		return "github.com/newoxanamerym/GoVex/pkg/flow", true
 	default:
 		return path, false
 	}
