@@ -1,0 +1,58 @@
+mod pages
+
+from "ui" use { LivePlayground }
+
+import (
+    "govex/router"
+    "website/core/theme"
+)
+
+export component Examples(nav *router.Nav) {
+    nav.SetTitle("Examples")
+
+    return (
+        <div>
+            <section style={theme.Card}>
+                <span style={theme.SectionEyebrow}>Interactive Gallery</span>
+                <h1 style={theme.SectionTitle}>GoVex Examples &amp; Routing Tour</h1>
+                <p style={theme.SectionSub}>
+                    Explore runnable GoVex apps in the repository or try the live WebSocket playground below. Expand this tabbed gallery in{" "}
+                    <a href="https://github.com/newoxanamerym/GoVex/issues/71" target="_blank" rel="noopener noreferrer" style={theme.FooterLink}>Issue #71</a>.
+                </p>
+                <div style={theme.SectionWrap}>
+                    <div style={theme.FeatureGrid}>
+                        <article style={theme.FeatureCard}>
+                            <span style={theme.FeatureTag}>examples/hello</span>
+                            <h2 style={theme.FeatureTitle}>Minimal Starter</h2>
+                            <p style={theme.FeatureBody}>Single-file reactive component with state, derived values, and live WebSocket updates.</p>
+                        </article>
+                        <article style={theme.FeatureCard}>
+                            <span style={theme.FeatureTag}>examples/studio</span>
+                            <h2 style={theme.FeatureTitle}>Multi-Page Router</h2>
+                            <p style={theme.FeatureBody}>Radix-tree routing, nested sub-routers, Go route guards, persistent layout state, and SSR 404.</p>
+                        </article>
+                        <article style={theme.FeatureCard}>
+                            <span style={theme.FeatureTag}>examples/flowcart</span>
+                            <h2 style={theme.FeatureTitle}>Modular pkg/flow Store</h2>
+                            <p style={theme.FeatureBody}>Session-isolated vaults, shared live pulse, separated Go theme styles, and fade/slide transitions.</p>
+                        </article>
+                    </div>
+                </div>
+            </section>
+
+            <section style={theme.SectionWrap}>
+                <div style={theme.SplitGrid}>
+                    <LivePlayground />
+                    <section style={theme.Card}>
+                        <span style={theme.FeatureTag}>SPA Routing Tour</span>
+                        <h2 style={theme.FeatureTitle}>examples/studio in Motion</h2>
+                        <p style={theme.FeatureBody}>Zero page reload across dynamic params, nested sub-routers, and Go guards.</p>
+                        <div style={theme.SectionWrap}>
+                            <img src="/routing-tour.gif" alt="GoVex Studio multi-page SPA routing tour" style={theme.ShowcaseImg} />
+                        </div>
+                    </section>
+                </div>
+            </section>
+        </div>
+    )
+}
