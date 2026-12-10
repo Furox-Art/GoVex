@@ -374,3 +374,43 @@ export routes SubRoutes {
 		t.Fatalf("unexpected exported SubRoutes: %+v", sub)
 	}
 }
+
+func TestParseFlowAndDerivedFlowDecls(t *testing.T) {
+	src := `mod ui
+
+import (
+	"govex/flow"
+	"demo/store"
+)
+
+export component CartBadge() {
+	flow cart = store.Cart
+	derived flow count = store.CartCount
+	localFlow := 1
+	flow.Batch(nil, func() {})
+	_ = localFlow
+
+	return <span>{count}</span>
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(f.Components) != 1 {
+		t.Fatalf("expected 1 component, got %d", len(f.Components))
+	}
+	comp := f.Components[0]
+	if len(comp.Flows) != 2 {
+		t.Fatalf("expected 2 FlowDecls, got %d: %+v", len(comp.Flows), comp.Flows)
+	}
+	if comp.Flows[0].Name != "cart" || comp.Flows[0].Expr != "store.Cart" || comp.Flows[0].Derived || comp.Flows[0].Line != 9 {
+		t.Errorf("unexpected Flows[0]: %+v", comp.Flows[0])
+	}
+	if comp.Flows[1].Name != "count" || comp.Flows[1].Expr != "store.CartCount" || !comp.Flows[1].Derived || comp.Flows[1].Line != 10 {
+		t.Errorf("unexpected Flows[1]: %+v", comp.Flows[1])
+	}
+	if !strings.Contains(comp.GoLogic, "localFlow := 1") || !strings.Contains(comp.GoLogic, "flow.Batch(nil, func() {})") {
+		t.Errorf("expected plain Go statements with 'flow' preserved in GoLogic:\n%s", comp.GoLogic)
+	}
+}

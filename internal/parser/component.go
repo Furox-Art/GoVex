@@ -196,15 +196,40 @@ func (p *parser) parseComponentBody(comp *Component) error {
 				continue
 			}
 
-			// Top-level `derived name [type] = expr`
+			// Top-level `derived flow name = expr` or `derived name [type] = expr`
 			// Only treat `derived` as a keyword when followed by an identifier (so `derived := 1` still works as plain Go).
 			if depth == 0 && word == "derived" && p.peekIsHorizontalSpace() && isIdentStart(p.peekAfterHorizontalSpace()) {
 				startLine := p.line
-				d, err := p.parseDerivedDecl()
+				if p.looksLikeDerivedFlowDecl() {
+					p.skipHorizontalSpace()
+					p.readIdent() // consume "flow"
+					fl, err := p.parseFlowDecl(true, startLine)
+					if err != nil {
+						return err
+					}
+					comp.Flows = append(comp.Flows, fl)
+				} else {
+					d, err := p.parseDerivedDecl()
+					if err != nil {
+						return err
+					}
+					comp.Derived = append(comp.Derived, d)
+				}
+				for i := startLine; i < p.line; i++ {
+					goBuf.WriteByte('\n')
+				}
+				continue
+			}
+
+			// Top-level `flow name = expr`
+			// Only treat `flow` as a keyword when followed by `<ident> = ...` (so `flow := 1` or `flow.Batch(...)` stay valid Go).
+			if depth == 0 && word == "flow" && p.looksLikeFlowDecl() {
+				startLine := p.line
+				fl, err := p.parseFlowDecl(false, startLine)
 				if err != nil {
 					return err
 				}
-				comp.Derived = append(comp.Derived, d)
+				comp.Flows = append(comp.Flows, fl)
 				for i := startLine; i < p.line; i++ {
 					goBuf.WriteByte('\n')
 				}
@@ -331,6 +356,70 @@ func (p *parser) parseDerivedDecl() (DerivedDecl, error) {
 		Type: strings.TrimSpace(typ.String()),
 		Expr: expr,
 		Line: line,
+	}, nil
+}
+
+func (p *parser) looksLikeFlowDeclAt(idx int) bool {
+	if idx >= len(p.src) || (p.src[idx] != ' ' && p.src[idx] != '\t') {
+		return false
+	}
+	for idx < len(p.src) && (p.src[idx] == ' ' || p.src[idx] == '\t') {
+		idx++
+	}
+	if idx >= len(p.src) || !isIdentStart(p.src[idx]) {
+		return false
+	}
+	for idx < len(p.src) && isIdentPart(p.src[idx]) {
+		idx++
+	}
+	for idx < len(p.src) && (p.src[idx] == ' ' || p.src[idx] == '\t') {
+		idx++
+	}
+	return idx < len(p.src) && p.src[idx] == '=' && (idx+1 >= len(p.src) || p.src[idx+1] != '=')
+}
+
+func (p *parser) looksLikeFlowDecl() bool {
+	return p.looksLikeFlowDeclAt(p.pos)
+}
+
+func (p *parser) looksLikeDerivedFlowDecl() bool {
+	idx := p.pos
+	if idx >= len(p.src) || (p.src[idx] != ' ' && p.src[idx] != '\t') {
+		return false
+	}
+	for idx < len(p.src) && (p.src[idx] == ' ' || p.src[idx] == '\t') {
+		idx++
+	}
+	if !strings.HasPrefix(p.src[idx:], "flow") {
+		return false
+	}
+	afterFlow := idx + len("flow")
+	if afterFlow < len(p.src) && isIdentPart(p.src[afterFlow]) {
+		return false
+	}
+	return p.looksLikeFlowDeclAt(afterFlow)
+}
+
+func (p *parser) parseFlowDecl(derived bool, line int) (FlowDecl, error) {
+	p.skipHorizontalSpace()
+	name := p.readIdent()
+	if name == "" {
+		return FlowDecl{}, p.errf("expected variable name after 'flow'")
+	}
+	p.skipHorizontalSpace()
+	if !p.consume('=') {
+		return FlowDecl{}, p.errf("expected '=' in flow declaration %q", name)
+	}
+	p.skipHorizontalSpace()
+	expr := strings.TrimSpace(p.readLineExpr())
+	if expr == "" {
+		return FlowDecl{}, p.errf("expected expression after '=' in flow declaration %q", name)
+	}
+	return FlowDecl{
+		Name:    name,
+		Expr:    expr,
+		Derived: derived,
+		Line:    line,
 	}, nil
 }
 

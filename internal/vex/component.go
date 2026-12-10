@@ -64,7 +64,7 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	// so we split GoLogic if needed or emit state declarations right before handlers.
 	// To preserve exact user ordering when state depends on vars from GoLogic (like `state items = tasks`),
 	// we emit the setup part of GoLogic, then state/derived declarations, then the remaining GoLogic.
-	setupLogic, handlerLogic := splitLogicForStates(comp.GoLogic, comp.States, comp.Derived)
+	setupLogic, handlerLogic := splitLogicForStates(comp.GoLogic, comp.States, comp.Derived, comp.Flows)
 
 	if setupLogic != "" {
 		rewritten, err := c.rewriteGoLogic(setupLogic, comp)
@@ -94,6 +94,20 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 		c.buf.WriteByte('\n')
 	}
 
+	for _, fl := range comp.Flows {
+		if fl.Derived {
+			fmt.Fprintf(&c.buf, "\t__flow_%s := (%s).Use(ctx)\n", fl.Name, fl.Expr)
+			fmt.Fprintf(&c.buf, "\t%s := __flow_%s.Data\n", fl.Name, fl.Name)
+			fmt.Fprintf(&c.buf, "\t_ = %s\n", fl.Name)
+		} else {
+			fmt.Fprintf(&c.buf, "\t%s := (%s).Use(ctx)\n", fl.Name, fl.Expr)
+			fmt.Fprintf(&c.buf, "\t_ = %s\n", fl.Name)
+		}
+	}
+	if len(comp.Flows) > 0 {
+		c.buf.WriteByte('\n')
+	}
+
 	for _, d := range comp.Derived {
 		if d.Type != "" {
 			fmt.Fprintf(&c.buf, "\tvar %s %s = %s\n", d.Name, d.Type, d.Expr)
@@ -117,6 +131,14 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 
 	// Emit main render closure
 	c.buf.WriteString("\tcomp.render = func(w io.Writer) error {\n")
+	for _, fl := range comp.Flows {
+		if fl.Derived {
+			fmt.Fprintf(&c.buf, "\t\t__flow_%s.Sync()\n", fl.Name)
+			fmt.Fprintf(&c.buf, "\t\t%s = __flow_%s.Data\n", fl.Name, fl.Name)
+		} else {
+			fmt.Fprintf(&c.buf, "\t\t%s.Sync()\n", fl.Name)
+		}
+	}
 	for _, d := range comp.Derived {
 		fmt.Fprintf(&c.buf, "\t\t%s = %s\n", d.Name, d.Expr)
 	}
@@ -159,17 +181,20 @@ func (c *compiler) collectCSS(comp *parser.Component) string {
 
 // splitLogicForStates separates initial server-loading statements (which state/derived initializers may reference)
 // from handler closures and statements that reference reactive state/derived variables.
-func splitLogicForStates(goLogic string, states []parser.StateDecl, derived []parser.DerivedDecl) (string, string) {
-	if (len(states) == 0 && len(derived) == 0) || strings.TrimSpace(goLogic) == "" {
+func splitLogicForStates(goLogic string, states []parser.StateDecl, derived []parser.DerivedDecl, flows []parser.FlowDecl) (string, string) {
+	if (len(states) == 0 && len(derived) == 0 && len(flows) == 0) || strings.TrimSpace(goLogic) == "" {
 		return goLogic, ""
 	}
 
-	reactiveNames := make(map[string]bool, len(states)+len(derived))
+	reactiveNames := make(map[string]bool, len(states)+len(derived)+len(flows))
 	for _, st := range states {
 		reactiveNames[st.Name] = true
 	}
 	for _, d := range derived {
 		reactiveNames[d.Name] = true
+	}
+	for _, fl := range flows {
+		reactiveNames[fl.Name] = true
 	}
 
 	lines := strings.Split(goLogic, "\n")

@@ -179,6 +179,8 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 		completionItem{Label: "export routes", Kind: 15, Detail: "Define an exported modular sub-router", InsertText: "export routes ${1:Routes} {\n\t\"/\" -> $0\n}", InsertTextFormat: 2},
 		completionItem{Label: "state", Kind: 15, Detail: "Declare reactive Go state", InsertText: "state ${1:name} = ${0:value}", InsertTextFormat: 2},
 		completionItem{Label: "derived", Kind: 15, Detail: "Declare render-recomputed derived value", InsertText: "derived ${1:name} = ${0:expr}", InsertTextFormat: 2},
+		completionItem{Label: "flow", Kind: 15, Detail: "Subscribe component to a decentralized Flow (Data / Ctrl / Actions)", InsertText: "flow ${1:name} = ${0:store.Flow}", InsertTextFormat: 2},
+		completionItem{Label: "derived flow", Kind: 15, Detail: "Bind a read-only DerivedFlow value (syncs automatically on render)", InsertText: "derived flow ${1:name} = ${0:store.DerivedFlow}", InsertTextFormat: 2},
 		completionItem{Label: "@go(...)", Kind: 15, Detail: "Embed native Go block in HTML", InsertText: "@go(\n\t$0\n)", InsertTextFormat: 2},
 		completionItem{Label: "@js(...)", Kind: 15, Detail: "Run browser JS", InsertText: "@js($0)", InsertTextFormat: 2},
 		completionItem{Label: "@style(...)", Kind: 15, Detail: "Embedded CSS block", InsertText: "@style(\n\t$0\n)", InsertTextFormat: 2},
@@ -205,6 +207,12 @@ func (s *Server) complete(uri string, line, char int) []completionItem {
 				Kind:       9,
 				Detail:     "GoVex stdlib radix-tree router, Nav, Link & Outlet",
 				InsertText: `"govex/router"`,
+			},
+			completionItem{
+				Label:      "govex/flow",
+				Kind:       9,
+				Detail:     "Decentralized session & shared reactive state manager (Data / Ctrl / Actions)",
+				InsertText: `"govex/flow"`,
 			},
 		)
 	}
