@@ -76,9 +76,21 @@ func run(projectDir, outDir, basePath, govexBin string) error {
 		wantCode int
 	}{
 		{urlPath: "/", outFile: "index.html", wantCode: http.StatusOK},
-		{urlPath: "/docs/getting-started", outFile: filepath.Join("docs", "index.html"), wantCode: http.StatusOK},
-		{urlPath: "/docs/getting-started", outFile: filepath.Join("docs", "getting-started", "index.html"), wantCode: http.StatusOK},
-		{urlPath: "/examples", outFile: filepath.Join("examples", "index.html"), wantCode: http.StatusOK},
+		{
+			urlPath:  "/docs/getting-started",
+			outFile:  filepath.Join("docs", "index.html"),
+			wantCode: http.StatusOK,
+		},
+		{
+			urlPath:  "/docs/getting-started",
+			outFile:  filepath.Join("docs", "getting-started", "index.html"),
+			wantCode: http.StatusOK,
+		},
+		{
+			urlPath:  "/examples",
+			outFile:  filepath.Join("examples", "index.html"),
+			wantCode: http.StatusOK,
+		},
 		{urlPath: "/404", outFile: "404.html", wantCode: http.StatusNotFound},
 	}
 
@@ -100,7 +112,12 @@ func run(projectDir, outDir, basePath, govexBin string) error {
 			return fmt.Errorf("read %s: %w", rt.urlPath, readErr)
 		}
 		if resp.StatusCode != rt.wantCode {
-			return fmt.Errorf("GET %s returned status %d, want %d", rt.urlPath, resp.StatusCode, rt.wantCode)
+			return fmt.Errorf(
+				"GET %s returned status %d, want %d",
+				rt.urlPath,
+				resp.StatusCode,
+				rt.wantCode,
+			)
 		}
 
 		html := rewriteForStaticPages(string(body), base)
