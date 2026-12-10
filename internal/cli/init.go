@@ -211,97 +211,145 @@ routes {
 `,
 		},
 		{
+			relPath: "core/theme/styles.go",
+			content: `package theme
+
+import goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"
+
+// Keeping design tokens and reusable styles in a dedicated Go package keeps .gox components clean and readable.
+var (
+	Shell = goxstyles.Style{
+		MinHeight:  "100vh",
+		Margin:     "-8px",
+		Padding:    "0 0 40px",
+		Bg:         "#f6f7f9",
+		Color:      "#18201b",
+		FontFamily: "system-ui, -apple-system, sans-serif",
+		Dark:       &goxstyles.Style{Bg: "#121714", Color: "#edf2ed"},
+	}
+	Header = goxstyles.Style{
+		Display:        "flex",
+		FlexWrap:       "wrap",
+		AlignItems:     "center",
+		JustifyContent: "space-between",
+		Gap:            "12px",
+		Width:          "calc(100% - 32px)",
+		MaxWidth:       "920px",
+		Margin:         "16px auto 0",
+		Padding:        "12px 18px",
+		Border:         "1px solid rgba(24,32,27,.1)",
+		Radius:         "12px",
+		Bg:             "#ffffff",
+		Dark:           &goxstyles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
+	}
+	Brand = goxstyles.Style{
+		FontWeight: "700",
+		FontSize:   "18px",
+		Color:      "#18201b",
+		Extra:      map[string]string{"text-decoration": "none"},
+		Dark:       &goxstyles.Style{Color: "#edf2ed"},
+	}
+	Nav = goxstyles.Style{
+		Display:    "flex",
+		AlignItems: "center",
+		Gap:        "8px",
+	}
+	Link = goxstyles.Style{
+		Padding:    "6px 12px",
+		Radius:     "8px",
+		Color:      "#355c40",
+		FontSize:   "14px",
+		FontWeight: "600",
+		Extra:      map[string]string{"text-decoration": "none"},
+		Dark:       &goxstyles.Style{Color: "#b8d4be"},
+	}
+	ActiveLink = Link.Merge(goxstyles.Style{
+		Bg:    "#315a3b",
+		Color: "#ffffff",
+		Dark:  &goxstyles.Style{Bg: "#4c8a5a", Color: "#ffffff"},
+	})
+	ThemeBtn = goxstyles.Style{
+		Padding: "6px 10px",
+		Border:  "1px solid rgba(49,90,59,.24)",
+		Radius:  "8px",
+		Bg:      "transparent",
+		Color:   "#315a3b",
+		Cursor:  "pointer",
+		Dark:    &goxstyles.Style{Border: "1px solid rgba(255,255,255,.18)", Color: "#d4e3d7"},
+	}
+	Main = goxstyles.Style{
+		Width:    "calc(100% - 32px)",
+		MaxWidth: "920px",
+		Margin:   "24px auto 0",
+	}
+	Card = goxstyles.Style{
+		Padding: "28px",
+		Radius:  "12px",
+		Border:  "1px solid rgba(24,32,27,.1)",
+		Bg:      "#ffffff",
+		Dark:    &goxstyles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
+	}
+	CenterCard = Card.Merge(goxstyles.Style{
+		Padding:   "32px",
+		TextAlign: "center",
+	})
+	Row = goxstyles.Style{
+		Display:    "flex",
+		FlexWrap:   "wrap",
+		AlignItems: "center",
+		Gap:        "10px",
+		Margin:     "16px 0 0",
+	}
+	Btn = goxstyles.Style{
+		Padding:    "8px 14px",
+		Radius:     "8px",
+		Border:     "0",
+		Bg:         "#315a3b",
+		Color:      "#ffffff",
+		FontWeight: "600",
+		Cursor:     "pointer",
+	}
+	GhostBtn = goxstyles.Style{
+		Padding:    "8px 14px",
+		Radius:     "8px",
+		Border:     "1px solid rgba(49,90,59,.28)",
+		Bg:         "transparent",
+		Color:      "#315a3b",
+		FontWeight: "600",
+		Cursor:     "pointer",
+		Extra:      map[string]string{"text-decoration": "none"},
+		Dark:       &goxstyles.Style{Border: "1px solid rgba(255,255,255,.2)", Color: "#d4e3d7"},
+	}
+)
+`,
+		},
+		{
 			relPath: "core/layouts/Main.gox",
 			content: fmt.Sprintf(`mod layouts
 
 import (
     "govex/router"
-    "govex/styles"
+    "%s/core/theme"
 )
 
 export component Main() {
-    shellStyle := styles.Style{
-        MinHeight:  "100vh",
-        Margin:     "-8px",
-        Padding:    "0 0 40px",
-        Bg:         "#f6f7f9",
-        Color:      "#18201b",
-        FontFamily: "system-ui, -apple-system, sans-serif",
-        Dark:       &styles.Style{Bg: "#121714", Color: "#edf2ed"},
-    }
-    headerStyle := styles.Style{
-        Display:        "flex",
-        FlexWrap:       "wrap",
-        AlignItems:     "center",
-        JustifyContent: "space-between",
-        Gap:            "12px",
-        Width:          "calc(100%% - 32px)",
-        MaxWidth:       "920px",
-        Margin:         "16px auto 0",
-        Padding:        "12px 18px",
-        Border:         "1px solid rgba(24,32,27,.1)",
-        Radius:         "12px",
-        Bg:             "#ffffff",
-        Dark:           &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
-    }
-    brandStyle := styles.Style{
-        FontWeight: "700",
-        FontSize:   "18px",
-        Color:      "#18201b",
-        Extra:      map[string]string{"text-decoration": "none"},
-        Dark:       &styles.Style{Color: "#edf2ed"},
-    }
-    navStyle := styles.Style{
-        Display:    "flex",
-        AlignItems: "center",
-        Gap:        "8px",
-    }
-    linkStyle := styles.Style{
-        Padding:    "6px 12px",
-        Radius:     "8px",
-        Color:      "#355c40",
-        FontSize:   "14px",
-        FontWeight: "600",
-        Extra:      map[string]string{"text-decoration": "none"},
-        Dark:       &styles.Style{Color: "#b8d4be"},
-    }
-    activeLinkStyle := linkStyle.Merge(styles.Style{
-        Bg:    "#315a3b",
-        Color: "#ffffff",
-        Dark:  &styles.Style{Bg: "#4c8a5a", Color: "#ffffff"},
-    })
-    themeBtnStyle := styles.Style{
-        Padding: "6px 10px",
-        Border:  "1px solid rgba(49,90,59,.24)",
-        Radius:  "8px",
-        Bg:      "transparent",
-        Color:   "#315a3b",
-        Cursor:  "pointer",
-        Dark:    &styles.Style{Border: "1px solid rgba(255,255,255,.18)", Color: "#d4e3d7"},
-    }
-    mainStyle := styles.Style{
-        Width:    "calc(100%% - 32px)",
-        MaxWidth: "920px",
-        Margin:   "24px auto 0",
-    }
-
     return (
-        <div style={shellStyle}>
-            <header style={headerStyle}>
-                <router.Link to="/" style={brandStyle}>%s</router.Link>
-                <nav style={navStyle}>
-                    <router.Link to="/" style={linkStyle} activeStyle={activeLinkStyle}>Home</router.Link>
-                    <router.Link to="/about" style={linkStyle} activeStyle={activeLinkStyle}>About</router.Link>
-                    <button type="button" style={themeBtnStyle} onClick={@js(document.body.classList.toggle("dark"))}>Theme</button>
+        <div style={theme.Shell}>
+            <header style={theme.Header}>
+                <router.Link to="/" style={theme.Brand}>%s</router.Link>
+                <nav style={theme.Nav}>
+                    <router.Link to="/" style={theme.Link} activeStyle={theme.ActiveLink}>Home</router.Link>
+                    <router.Link to="/about" style={theme.Link} activeStyle={theme.ActiveLink}>About</router.Link>
+                    <button type="button" style={theme.ThemeBtn} onClick={@js(document.body.classList.toggle("dark"))}>Theme</button>
                 </nav>
             </header>
-            <main style={mainStyle}>
+            <main style={theme.Main}>
                 <router.Outlet />
             </main>
         </div>
     )
 }
-`, appTitle),
+`, modName, appTitle),
 		},
 		{
 			relPath: "core/pages/Home.gox",
@@ -309,63 +357,28 @@ export component Main() {
 
 import (
     "govex/router"
-    "govex/styles"
+    "%s/core/theme"
 )
 
 export component Home(nav *router.Nav) {
     nav.SetTitle("Home")
     state count = 0
 
-    cardStyle := styles.Style{
-        Padding: "28px",
-        Radius:  "12px",
-        Border:  "1px solid rgba(24,32,27,.1)",
-        Bg:      "#ffffff",
-        Dark:    &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
-    }
-    rowStyle := styles.Style{
-        Display:    "flex",
-        FlexWrap:   "wrap",
-        AlignItems: "center",
-        Gap:        "10px",
-        Margin:     "16px 0 0",
-    }
-    btnStyle := styles.Style{
-        Padding:    "8px 14px",
-        Radius:     "8px",
-        Border:     "0",
-        Bg:         "#315a3b",
-        Color:      "#ffffff",
-        FontWeight: "600",
-        Cursor:     "pointer",
-    }
-    ghostBtnStyle := styles.Style{
-        Padding:    "8px 14px",
-        Radius:     "8px",
-        Border:     "1px solid rgba(49,90,59,.28)",
-        Bg:         "transparent",
-        Color:      "#315a3b",
-        FontWeight: "600",
-        Cursor:     "pointer",
-        Extra:      map[string]string{"text-decoration": "none"},
-        Dark:       &styles.Style{Border: "1px solid rgba(255,255,255,.2)", Color: "#d4e3d7"},
-    }
-
     return (
-        <section style={cardStyle}>
+        <section style={theme.Card}>
             <h1>Welcome to %s</h1>
-            <p>Fullstack Go-First UI compiled with Vex. Edit <code>core/pages/Home.gox</code> to get started.</p>
-            <div style={rowStyle}>
-                <button type="button" style={btnStyle} onClick={() => count--}>-1</button>
+            <p>Fullstack Go-First UI compiled with Vex. Edit <code>core/pages/Home.gox</code> or customize <code>core/theme/styles.go</code>.</p>
+            <div style={theme.Row}>
+                <button type="button" style={theme.Btn} onClick={() => count--}>-1</button>
                 <span>Count: <strong>{count}</strong></span>
-                <button type="button" style={btnStyle} onClick={() => count++}>+1</button>
-                <button type="button" style={ghostBtnStyle} onClick={() => count = 0}>Reset</button>
-                <router.Link to="/about" style={ghostBtnStyle}>About page</router.Link>
+                <button type="button" style={theme.Btn} onClick={() => count++}>+1</button>
+                <button type="button" style={theme.GhostBtn} onClick={() => count = 0}>Reset</button>
+                <router.Link to="/about" style={theme.GhostBtn}>About page</router.Link>
             </div>
         </section>
     )
 }
-`, appTitle),
+`, modName, appTitle),
 		},
 		{
 			relPath: "core/pages/About.gox",
@@ -373,22 +386,14 @@ export component Home(nav *router.Nav) {
 
 import (
     "govex/router"
-    "govex/styles"
+    "%s/core/theme"
 )
 
 export component About(nav *router.Nav) {
     nav.SetTitle("About")
 
-    cardStyle := styles.Style{
-        Padding: "28px",
-        Radius:  "12px",
-        Border:  "1px solid rgba(24,32,27,.1)",
-        Bg:      "#ffffff",
-        Dark:    &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
-    }
-
     return (
-        <section style={cardStyle}>
+        <section style={theme.Card}>
             <h1>About %s</h1>
             <p>Current route: <code>{nav.Path()}</code></p>
             <p>Routes and HTML metadata are configured in <code>_app.gox</code>.</p>
@@ -396,38 +401,29 @@ export component About(nav *router.Nav) {
         </section>
     )
 }
-`, appTitle),
+`, modName, appTitle),
 		},
 		{
 			relPath: "core/pages/NotFound.gox",
-			content: `mod pages
+			content: fmt.Sprintf(`mod pages
 
 import (
     "govex/router"
-    "govex/styles"
+    "%s/core/theme"
 )
 
 export component NotFound(nav *router.Nav) {
     nav.SetTitle("Page not found")
 
-    cardStyle := styles.Style{
-        Padding:   "32px",
-        Radius:    "12px",
-        Border:    "1px solid rgba(24,32,27,.1)",
-        Bg:        "#ffffff",
-        TextAlign: "center",
-        Dark:      &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
-    }
-
     return (
-        <section style={cardStyle}>
+        <section style={theme.CenterCard}>
             <h1>404 - Page Not Found</h1>
             <p>No route matched <code>{nav.Path()}</code>.</p>
             <router.Link to="/">Back home</router.Link>
         </section>
     )
 }
-`,
+`, modName),
 		},
 	}
 }

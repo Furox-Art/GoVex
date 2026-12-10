@@ -1,0 +1,6 @@
+// _mod.gox
+map {
+    root    -> "./_app.gox"
+    layouts -> "./core/layouts/"
+    pages   -> "./core/pages/"
+}

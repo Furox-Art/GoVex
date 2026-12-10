@@ -1,0 +1,26 @@
+mod __app__
+
+from "layouts" use { Main }
+from "pages"   use { Catalog, Cart, NotFound }
+
+app {
+    lang          = "en"
+    title         = "FlowCart"
+    titleTemplate = "%s | FlowCart"
+    src           = "./core"
+    static        = "./public"
+    transitions   = "fade"
+
+    head (
+        <link rel="icon" href="/favicon.svg" />
+        <meta name="description" content="Modular GoVex showcase combining pkg/flow, bind:live, page transitions, and separated theme styles." />
+    )
+}
+
+routes {
+    layout Main
+
+    "/"     -> Catalog
+    "/cart" -> Cart
+    _       -> NotFound
+}

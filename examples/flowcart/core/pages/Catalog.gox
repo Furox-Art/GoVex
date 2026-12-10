@@ -1,0 +1,97 @@
+mod pages
+
+import (
+    "govex/router"
+    "flowcart/core/store"
+    "flowcart/core/theme"
+)
+
+export component Catalog(nav *router.Nav) {
+    nav.SetTitle("Catalog")
+
+    state query = ""
+    state category = "All"
+    state inStockOnly = false
+
+    flow cart = store.Cart
+    flow activity = store.Activity
+
+    derived items = store.FilterProducts(query, category, inStockOnly)
+
+    addStarterBundle := func() {
+        cart.Ctrl.Batch(func() {
+            cart.Actions.Add(store.Products[0])
+            cart.Actions.Add(store.Products[1])
+            cart.Actions.Add(store.Products[2])
+        })
+        store.RecordActivity(activity.Ctrl, "Starter Bundle (3 items)")
+    }
+
+    return (
+        <section style={theme.Card}>
+            <div style={theme.Row}>
+                <div>
+                    <h1>Modular Catalog</h1>
+                    <p style={theme.Muted}>
+                        Type to filter live (<code>bind:live</code>) or add items across routes via <code>flow cart = store.Cart</code>.
+                    </p>
+                </div>
+                <button type="button" style={theme.GhostBtn} onClick={addStarterBundle}>
+                    Batch Add Starter Bundle
+                </button>
+            </div>
+
+            <div style={theme.Toolbar}>
+                <input
+                    style={theme.Input}
+                    bind:live={query}
+                    placeholder="Search products..."
+                    aria-label="Search products"
+                />
+                <select style={theme.Input} value={category} onChange={(v) => category = v} aria-label="Filter by category">
+                    @go(
+                        for _, cat := range store.Categories {
+                            if category == cat {
+                                <option value={cat} selected>{cat}</option>
+                            } else {
+                                <option value={cat}>{cat}</option>
+                            }
+                        }
+                    )
+                </select>
+                <label>
+                    <input type="checkbox" bind:live={inStockOnly} /> In stock only
+                </label>
+                <span style={theme.Muted}>{len(items)} item(s)</span>
+            </div>
+
+            <div style={theme.ProductGrid}>
+                @go(
+                    for _, prod := range items {
+                        p := prod
+                        <article style={theme.ItemCard}>
+                            <div style={theme.Row}>
+                                <strong>{p.Name}</strong>
+                                <span style={theme.Pill}>${p.Price}</span>
+                            </div>
+                            <p style={theme.Muted}>
+                                {p.Category} - {p.InStock ? "In stock" : "Backorder"}
+                            </p>
+                            <div style={theme.ActionsRow}>
+                                <button
+                                    type="button"
+                                    style={theme.Btn}
+                                    onClick={() => {
+                                        cart.Actions.Add(p)
+                                        store.RecordActivity(activity.Ctrl, p.Name)
+                                    }}>
+                                    Add to cart
+                                </button>
+                            </div>
+                        </article>
+                    }
+                )
+            </div>
+        </section>
+    )
+}

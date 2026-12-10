@@ -23,6 +23,7 @@ func TestInitProjectAppTemplate(t *testing.T) {
 		"_mod.gox",
 		"_app.gox",
 		"public/favicon.svg",
+		"core/theme/styles.go",
 		"core/layouts/Main.gox",
 		"core/pages/Home.gox",
 		"core/pages/About.gox",

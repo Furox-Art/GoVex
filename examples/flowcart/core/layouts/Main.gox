@@ -1,0 +1,36 @@
+mod layouts
+
+import (
+    "govex/router"
+    "flowcart/core/store"
+    "flowcart/core/theme"
+)
+
+export component Main() {
+    derived flow count = store.CartCount
+    derived flow total = store.CartTotal
+    flow activity = store.Activity
+
+    return (
+        <div style={theme.Shell}>
+            <header style={theme.Header}>
+                <router.Link to="/" style={theme.Brand}>FlowCart</router.Link>
+                <nav style={theme.Nav}>
+                    <router.Link to="/" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Catalog</router.Link>
+                    <router.Link to="/cart" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>
+                        Cart ({count})
+                    </router.Link>
+                    <span style={theme.Pill}>Total: ${total}</span>
+                    <button type="button" style={theme.ThemeBtn} onClick={@js(document.body.classList.toggle("dark"))}>Theme</button>
+                </nav>
+            </header>
+            <main style={theme.Main}>
+                <router.Outlet />
+            </main>
+            <footer style={theme.Footer}>
+                <span>Session Vault: <strong>pkg/flow</strong> + modular <code>core/theme/styles.go</code></span>
+                <span>Shared live pulse ({activity.Data.TotalAdded} adds): {activity.Data.LastEvent}</span>
+            </footer>
+        </div>
+    )
+}

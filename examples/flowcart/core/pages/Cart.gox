@@ -1,0 +1,71 @@
+mod pages
+
+import (
+    "govex/router"
+    "flowcart/core/store"
+    "flowcart/core/theme"
+)
+
+export component Cart(nav *router.Nav) {
+    nav.SetTitle("Cart")
+
+    flow cart = store.Cart
+    derived flow count = store.CartCount
+    derived flow total = store.CartTotal
+
+    return (
+        <section style={theme.Card}>
+            <div style={theme.Row}>
+                <div>
+                    <h1>Your Cart ({count})</h1>
+                    <p style={theme.Muted}>
+                        Reads from the same session Vault using <code>flow</code> and <code>derived flow</code> without prop drilling.
+                    </p>
+                </div>
+                <div style={theme.ActionsRow}>
+                    <router.Link to="/" style={theme.GhostBtn}>Continue shopping</router.Link>
+                    @go(
+                        if len(cart.Data.Items) > 0 {
+                            <button type="button" style={theme.GhostBtn} onClick={() => cart.Actions.Reset()}>
+                                Clear cart
+                            </button>
+                        }
+                    )
+                </div>
+            </div>
+
+            @go(
+                if len(cart.Data.Items) == 0 {
+                    <div style={theme.CenterCard}>
+                        <p style={theme.Muted}>Your cart is empty.</p>
+                        <router.Link to="/" style={theme.Btn}>Browse catalog</router.Link>
+                    </div>
+                } else {
+                    <div style={theme.ProductGrid}>
+                        @go(
+                            for _, item := range cart.Data.Items {
+                                it := item
+                                lineTotal := it.Price * it.Qty
+                                <article style={theme.ItemCard}>
+                                    <div style={theme.Row}>
+                                        <strong>{it.Name}</strong>
+                                        <span style={theme.Pill}>${lineTotal}</span>
+                                    </div>
+                                    <p style={theme.Muted}>Unit price: ${it.Price} - Qty: {it.Qty}</p>
+                                    <div style={theme.ActionsRow}>
+                                        <button type="button" style={theme.GhostBtn} onClick={() => cart.Actions.UpdateQty(it.ID, -1)}>-</button>
+                                        <button type="button" style={theme.Btn} onClick={() => cart.Actions.UpdateQty(it.ID, 1)}>+</button>
+                                        <button type="button" style={theme.GhostBtn} onClick={() => cart.Actions.Remove(it.ID)}>Remove</button>
+                                    </div>
+                                </article>
+                            }
+                        )
+                    </div>
+                    <p style={theme.ActionsRow}>
+                        <strong>Grand total: ${total}</strong>
+                    </p>
+                }
+            )
+        </section>
+    )
+}

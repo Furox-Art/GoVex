@@ -82,3 +82,38 @@ func TestLandingSingleAppBackwardCompatibility(t *testing.T) {
 		t.Fatalf("Build(examples/landing) failed: %v", err)
 	}
 }
+
+func TestFlowCartExampleEmbeddedBuild(t *testing.T) {
+	repoRoot := detectGoXRepoRoot()
+	flowcartSrc := filepath.Join(repoRoot, "examples", "flowcart")
+
+	tmpDir := t.TempDir()
+	copyExampleDir(t, flowcartSrc, tmpDir)
+
+	b, err := NewBuilder(tmpDir)
+	if err != nil {
+		t.Fatalf("NewBuilder: %v", err)
+	}
+	if _, err := b.Check(); err != nil {
+		t.Fatalf("Check(examples/flowcart) failed: %v", err)
+	}
+
+	b.ForceEmbeddedSDK = true
+	outBin := filepath.Join(tmpDir, "dist", "flowcart")
+	stats, err := b.Build(outBin, false)
+	if err != nil {
+		t.Fatalf("Build(examples/flowcart, ForceEmbeddedSDK=true) failed: %v", err)
+	}
+	if stats.GoxCompiled != 5 {
+		t.Fatalf("expected 5 compiled .gox files in flowcart example, got %d", stats.GoxCompiled)
+	}
+	if _, err := os.Stat(filepath.Join(b.WorkDir, "_static", "favicon.svg")); err != nil {
+		t.Fatalf("expected staged static asset .gox/_static/favicon.svg: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.WorkDir, "_sdk", "pkg", "flow", "flow.go")); err != nil {
+		t.Fatalf("expected extracted embedded SDK flow.go: %v", err)
+	}
+	if _, err := os.Stat(outBin); err != nil {
+		t.Fatalf("expected output binary at %s: %v", outBin, err)
+	}
+}
