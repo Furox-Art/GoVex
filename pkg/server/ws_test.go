@@ -514,3 +514,289 @@ func TestWSReadTextRejectsOversizedPayload(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeWebSocketStrictHandshake(t *testing.T) {
+	tests := []struct {
+		name    string
+		method  string
+		headers map[string]string
+		wantErr string
+		wantVer string
+	}{
+		{
+			name:   "non-GET method",
+			method: http.MethodPost,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Connection":            "Upgrade",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key":     "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+			wantErr: "method",
+		},
+		{
+			name:   "missing Connection header",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key":     "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+			wantErr: "Connection",
+		},
+		{
+			name:   "wrong Connection header",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Connection":            "keep-alive",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key":     "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+			wantErr: "Connection",
+		},
+		{
+			name:   "missing Sec-WebSocket-Version",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":           "websocket",
+				"Connection":        "Upgrade",
+				"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+			wantErr: "Sec-WebSocket-Version",
+			wantVer: "13",
+		},
+		{
+			name:   "wrong Sec-WebSocket-Version",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Connection":            "Upgrade",
+				"Sec-WebSocket-Version": "8",
+				"Sec-WebSocket-Key":     "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+			wantErr: "Sec-WebSocket-Version",
+			wantVer: "13",
+		},
+		{
+			name:   "non-base64 Sec-WebSocket-Key",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Connection":            "Upgrade",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key":     "not-base64",
+			},
+			wantErr: "Sec-WebSocket-Key",
+		},
+		{
+			name:   "wrong-length Sec-WebSocket-Key",
+			method: http.MethodGet,
+			headers: map[string]string{
+				"Upgrade":               "websocket",
+				"Connection":            "Upgrade",
+				"Sec-WebSocket-Version": "13",
+				"Sec-WebSocket-Key":     "c2hvcnQ=",
+			},
+			wantErr: "Sec-WebSocket-Key",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "/ws", nil)
+			for k, v := range tt.headers {
+				r.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			ws, err := upgradeWebSocket(rec, r)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("upgradeWebSocket() error = %v, want error mentioning %q", err, tt.wantErr)
+			}
+			if ws != nil {
+				t.Fatal("upgradeWebSocket() returned a connection on invalid handshake")
+			}
+			if tt.wantVer != "" && rec.Header().Get("Sec-WebSocket-Version") != tt.wantVer {
+				t.Fatalf("Sec-WebSocket-Version = %q, want %q", rec.Header().Get("Sec-WebSocket-Version"), tt.wantVer)
+			}
+		})
+	}
+
+	t.Run("accepts multi-token Connection header", func(t *testing.T) {
+		upgraded := make(chan *wsConn, 1)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := upgradeWebSocket(w, r)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			upgraded <- ws
+		}))
+		defer ts.Close()
+
+		conn, err := net.Dial("tcp", strings.TrimPrefix(ts.URL, "http://"))
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+
+		fmt.Fprintf(conn, "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"+
+			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("read handshake response: %v", err)
+		}
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("status = %d, want 101", resp.StatusCode)
+		}
+		select {
+		case ws := <-upgraded:
+			ws.Close()
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for upgraded wsConn")
+		}
+	})
+}
+
+func TestWSReadTextRejectsInvalidControlFrames(t *testing.T) {
+	mask := []byte{1, 2, 3, 4}
+	tests := []struct {
+		name    string
+		frame   []byte
+		wantErr string
+	}{
+		{name: "126-byte ping", frame: wsTestFrameHeader(true, 0x9, 126, mask), wantErr: "control frame too large"},
+		{name: "126-byte close", frame: wsTestFrameHeader(true, 0x8, 126, mask), wantErr: "control frame too large"},
+		{name: "126-byte pong", frame: wsTestFrameHeader(true, 0xA, 126, mask), wantErr: "control frame too large"},
+		{name: "fragmented ping", frame: wsTestFrameHeader(false, 0x9, 2, mask), wantErr: "fragmented control frame"},
+		{name: "fragmented close", frame: wsTestFrameHeader(false, 0x8, 2, mask), wantErr: "fragmented control frame"},
+		{name: "fragmented pong", frame: wsTestFrameHeader(false, 0xA, 0, mask), wantErr: "fragmented control frame"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newWSTestPeer(t)
+			p.send(tt.frame)
+
+			_, err := p.readText(t)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("ReadText() error = %v, want %q", err, tt.wantErr)
+			}
+			f := p.nextFrame(t)
+			if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+				t.Fatalf("server frame = %+v, want close 1002", f)
+			}
+		})
+	}
+}
+
+func TestWSReadTextRejectsRSVAndInvalidOpcodes(t *testing.T) {
+	t.Run("non-zero RSV bits", func(t *testing.T) {
+		for _, rsv := range []byte{0x40, 0x20, 0x10} {
+			t.Run(fmt.Sprintf("%#x", rsv), func(t *testing.T) {
+				p := newWSTestPeer(t)
+				frame := wsTestClientFrame(true, 0x1|rsv, []byte("hi"))
+				p.send(frame)
+
+				_, err := p.readText(t)
+				if err == nil || !strings.Contains(err.Error(), "RSV") {
+					t.Fatalf("ReadText() error = %v, want RSV error", err)
+				}
+				f := p.nextFrame(t)
+				if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+					t.Fatalf("server frame = %+v, want close 1002", f)
+				}
+			})
+		}
+	})
+
+	t.Run("binary opcode returns 1003", func(t *testing.T) {
+		p := newWSTestPeer(t)
+		p.send(wsTestClientFrame(true, 0x2, []byte{1, 2, 3}))
+
+		_, err := p.readText(t)
+		if err == nil || !strings.Contains(err.Error(), "binary") {
+			t.Fatalf("ReadText() error = %v, want binary opcode error", err)
+		}
+		f := p.nextFrame(t)
+		if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEB}) {
+			t.Fatalf("server frame = %+v, want close 1003", f)
+		}
+	})
+
+	t.Run("reserved opcodes return 1002", func(t *testing.T) {
+		for _, op := range []byte{0x3, 0x7, 0xB, 0xF} {
+			t.Run(fmt.Sprintf("%#x", op), func(t *testing.T) {
+				p := newWSTestPeer(t)
+				p.send(wsTestClientFrame(true, op, nil))
+
+				_, err := p.readText(t)
+				if err == nil || !strings.Contains(err.Error(), "reserved opcode") {
+					t.Fatalf("ReadText() error = %v, want reserved opcode error", err)
+				}
+				f := p.nextFrame(t)
+				if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+					t.Fatalf("server frame = %+v, want close 1002", f)
+				}
+			})
+		}
+	})
+}
+
+func TestWSReadTextFragmentationValidation(t *testing.T) {
+	t.Run("unexpected continuation frame final", func(t *testing.T) {
+		p := newWSTestPeer(t)
+		p.send(wsTestClientFrame(true, 0x0, []byte("orphan")))
+
+		_, err := p.readText(t)
+		if err == nil || !strings.Contains(err.Error(), "unexpected continuation") {
+			t.Fatalf("ReadText() error = %v, want unexpected continuation error", err)
+		}
+		f := p.nextFrame(t)
+		if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+			t.Fatalf("server frame = %+v, want close 1002", f)
+		}
+	})
+
+	t.Run("unexpected continuation frame non-final", func(t *testing.T) {
+		p := newWSTestPeer(t)
+		p.send(wsTestClientFrame(false, 0x0, []byte("orphan")))
+
+		_, err := p.readText(t)
+		if err == nil || !strings.Contains(err.Error(), "unexpected continuation") {
+			t.Fatalf("ReadText() error = %v, want unexpected continuation error", err)
+		}
+		f := p.nextFrame(t)
+		if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+			t.Fatalf("server frame = %+v, want close 1002", f)
+		}
+	})
+
+	t.Run("new text frame mid-fragmentation", func(t *testing.T) {
+		p := newWSTestPeer(t)
+		p.send(
+			wsTestClientFrame(false, 0x1, []byte("start")),
+			wsTestClientFrame(true, 0x1, []byte("interleaved")),
+		)
+
+		_, err := p.readText(t)
+		if err == nil || !strings.Contains(err.Error(), "fragmentation") {
+			t.Fatalf("ReadText() error = %v, want fragmentation error", err)
+		}
+		f := p.nextFrame(t)
+		if f.opcode != 0x8 || !bytes.Equal(f.payload, []byte{0x03, 0xEA}) {
+			t.Fatalf("server frame = %+v, want close 1002", f)
+		}
+	})
+
+	t.Run("empty initial fragment followed by final continuation", func(t *testing.T) {
+		p := newWSTestPeer(t)
+		p.send(
+			wsTestClientFrame(false, 0x1, nil),
+			wsTestClientFrame(true, 0x0, []byte("ok")),
+		)
+
+		msg, err := p.readText(t)
+		if err != nil || string(msg) != "ok" {
+			t.Fatalf("ReadText() = %q, %v; want \"ok\", nil", msg, err)
+		}
+	})
+}

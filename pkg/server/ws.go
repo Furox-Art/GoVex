@@ -45,13 +45,38 @@ type wsConn struct {
 	readTimeout time.Duration
 }
 
+func headerContainsToken(h http.Header, key, token string) bool {
+	for _, v := range h.Values(key) {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+	if r.Method != http.MethodGet {
+		return nil, errors.New("ws: method must be GET")
+	}
+	if !headerContainsToken(r.Header, "Upgrade", "websocket") {
 		return nil, errors.New("ws: missing Upgrade: websocket header")
 	}
-	key := r.Header.Get("Sec-WebSocket-Key")
+	if !headerContainsToken(r.Header, "Connection", "upgrade") {
+		return nil, errors.New("ws: missing Connection: Upgrade header")
+	}
+	if strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version")) != "13" {
+		w.Header().Set("Sec-WebSocket-Version", "13")
+		return nil, errors.New("ws: unsupported Sec-WebSocket-Version (expected 13)")
+	}
+	key := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
 	if key == "" {
 		return nil, errors.New("ws: missing Sec-WebSocket-Key header")
+	}
+	decodedKey, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(decodedKey) != 16 {
+		return nil, errors.New("ws: invalid Sec-WebSocket-Key header")
 	}
 
 	conn, rw, err := http.NewResponseController(w).Hijack()
@@ -86,12 +111,18 @@ func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 	}, nil
 }
 
+func (ws *wsConn) closeProtocolError(msg string) error {
+	_ = ws.writeFrame(0x8, []byte{0x03, 0xEA})
+	return errors.New(msg)
+}
+
 // ReadText reads the next text message from the WebSocket client, handling ping/pong/close frames.
 func (ws *wsConn) ReadText() ([]byte, error) {
 	var full []byte
 	var hdr [2]byte
 	var ext2 [2]byte
 	var ext8 [8]byte
+	fragmented := false
 	for {
 		if ws.readTimeout > 0 {
 			_ = ws.conn.SetReadDeadline(time.Now().Add(ws.readTimeout))
@@ -101,6 +132,7 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 		}
 
 		fin := hdr[0]&0x80 != 0
+		rsv := hdr[0] & 0x70
 		opcode := hdr[0] & 0x0F
 		masked := hdr[1]&0x80 != 0
 		payloadLen := uint64(hdr[1] & 0x7F)
@@ -125,25 +157,51 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 			}
 		}
 
-		// Guard against oversized single or fragmented incoming frames
+		if rsv != 0 {
+			return nil, ws.closeProtocolError("ws: non-zero RSV bits")
+		}
+
+		switch opcode {
+		case 0x0, 0x1, 0x8, 0x9, 0xA:
+		case 0x2:
+			_ = ws.writeFrame(0x8, []byte{0x03, 0xEB}) // 1003 Unsupported Data
+			return nil, errors.New("ws: unsupported binary opcode")
+		default:
+			return nil, ws.closeProtocolError(fmt.Sprintf("ws: reserved opcode %#x", opcode))
+		}
+
+		if opcode >= 0x8 {
+			if !fin {
+				return nil, ws.closeProtocolError("ws: fragmented control frame")
+			}
+			if payloadLen > 125 {
+				return nil, ws.closeProtocolError("ws: control frame too large")
+			}
+		}
+
+		// Guard against oversized single or fragmented incoming data frames
 		if payloadLen > wsMaxFrameSize || uint64(len(full))+payloadLen > wsMaxFrameSize {
 			return nil, errors.New("ws: frame too large")
 		}
 
 		// RFC 6455 section 5.1: client-to-server frames must be masked.
 		if !masked {
-			_ = ws.writeFrame(0x8, []byte{0x03, 0xEA})
-			return nil, errors.New("ws: unmasked client frame")
+			return nil, ws.closeProtocolError("ws: unmasked client frame")
+		}
+
+		if opcode == 0x0 && !fragmented {
+			return nil, ws.closeProtocolError("ws: unexpected continuation frame")
+		}
+		if opcode == 0x1 && fragmented {
+			return nil, ws.closeProtocolError("ws: unexpected text frame during fragmentation")
 		}
 
 		payload := make([]byte, payloadLen)
 		if _, err := io.ReadFull(ws.br, payload); err != nil {
 			return nil, err
 		}
-		if masked {
-			for i := range payload {
-				payload[i] ^= maskKey[i%4]
-			}
+		for i := range payload {
+			payload[i] ^= maskKey[i%4]
 		}
 
 		switch opcode {
@@ -160,6 +218,7 @@ func (ws *wsConn) ReadText() ([]byte, error) {
 			if fin {
 				return full, nil
 			}
+			fragmented = true
 		}
 	}
 }
