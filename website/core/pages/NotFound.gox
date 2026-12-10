@@ -1,0 +1,26 @@
+mod pages
+
+import (
+    "govex/router"
+    "website/core/theme"
+)
+
+export component NotFound(nav *router.Nav) {
+    nav.SetTitle("Page Not Found")
+
+    return (
+        <section style={theme.HeroSection}>
+            <div style={theme.HeroCenter}>
+                <span style={theme.HeroBadge}>HTTP 404</span>
+                <h1 style={theme.HeroTitle}>Page Not Found</h1>
+                <p style={theme.HeroSub}>
+                    No route matched <code>{nav.Path()}</code>. Return to the showcase home page or browse the documentation guides.
+                </p>
+                <div style={theme.HeroActions}>
+                    <router.Link to="/" style={theme.PrimaryBtn}>Back to Home</router.Link>
+                    <router.Link to="/docs" style={theme.SecondaryBtn}>Browse Docs</router.Link>
+                </div>
+            </div>
+        </section>
+    )
+}
