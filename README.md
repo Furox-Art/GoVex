@@ -18,7 +18,9 @@ GoVex is an experimental, Go-first full-stack web UI framework powered by **Vex*
 
 _Multi-page SPA routing in [`examples/studio`](examples/studio): persistent layout state, `{id}` and `{path...}` params, nested `mod __route__` groups, native Go guards, and SSR 404 fallback over WebSocket._
 
-> Want to try it right now? Run [`examples/hello`](examples/hello), explore multi-page routing in [`examples/studio`](examples/studio), or check out the full CRUD app in **[GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.
+> Want to try it right now? Browse the live **[GoVex Showcase Website](https://newoxanamerym.github.io/GoVex/)**, run [`examples/hello`](examples/hello) or [`examples/studio`](examples/studio), or check out the full CRUD app in **[GoXDemo](https://github.com/newoxanamerym/GoXDemo)**.
+>
+> _Note: The GitHub Pages site is a static pre-rendered export of [`website/`](website) (dark mode, navigation, and `@js` actions work in the browser; for live WebSocket state updates in `LivePlayground`, run `govex dev website` locally)._
 
 ---
 
