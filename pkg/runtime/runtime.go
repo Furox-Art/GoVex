@@ -65,6 +65,9 @@ type Context struct {
 	styleRules  map[string]string
 	styleOrder  []string
 	outletStack []Component
+	vault       map[any]any
+	batchDepth  int
+	batchDirty  bool
 }
 
 // NewContext creates a new component runtime context.
@@ -208,10 +211,85 @@ func (c *Context) SetBind(name, val string) bool {
 	return true
 }
 
+// VaultGetOrCreate returns the per-session instance stored at key, initializing it with factory on first access.
+func (c *Context) VaultGetOrCreate(key any, factory func() any) any {
+	if c == nil {
+		if factory != nil {
+			return factory()
+		}
+		return nil
+	}
+	c.mu.Lock()
+	if c.vault != nil {
+		if existing, ok := c.vault[key]; ok {
+			c.mu.Unlock()
+			return existing
+		}
+	}
+	c.mu.Unlock()
+
+	var created any
+	if factory != nil {
+		created = factory()
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.vault == nil {
+		c.vault = make(map[any]any)
+	}
+	if existing, ok := c.vault[key]; ok {
+		return existing
+	}
+	c.vault[key] = created
+	return created
+}
+
+// Batch groups multiple reactive updates inside fn into at most a single OnDirty notification.
+func (c *Context) Batch(fn func()) {
+	if fn == nil {
+		return
+	}
+	if c == nil {
+		fn()
+		return
+	}
+	c.mu.Lock()
+	c.batchDepth++
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		c.batchDepth--
+		var onDirty func()
+		if c.batchDepth == 0 && c.batchDirty {
+			c.batchDirty = false
+			onDirty = c.OnDirty
+		}
+		c.mu.Unlock()
+		if onDirty != nil {
+			onDirty()
+		}
+	}()
+
+	fn()
+}
+
 // MarkDirty notifies the runtime that component state changed and a re-render is needed.
 func (c *Context) MarkDirty() {
-	if c != nil && c.OnDirty != nil {
-		c.OnDirty()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.batchDepth > 0 {
+		c.batchDirty = true
+		c.mu.Unlock()
+		return
+	}
+	onDirty := c.OnDirty
+	c.mu.Unlock()
+	if onDirty != nil {
+		onDirty()
 	}
 }
 

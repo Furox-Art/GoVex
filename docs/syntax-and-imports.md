@@ -111,6 +111,12 @@ from "css" use { "reset.css", "theme.css" }
   derived summary string = selectedProject.Name + " (" + selectedProject.Status + ")"
   ```
   Ordinary Go variables declared in a component body (`:=`) run **once at mount**, whereas `derived` declarations are initialized at mount and **automatically recomputed at the start of every render** (while remaining accessible to both event handlers and JSX). Multiple `derived` declarations can chain onto earlier `state` or `derived` values in top-to-bottom order.
+- **Decentralized global/session flows (`flow`, `derived flow`)**:
+  ```go
+  flow cart = store.Cart
+  derived flow count = store.CartCount
+  ```
+  Subscribes any component without `<Provider>` or prop drilling using isolated `Data` / `Ctrl` / `Actions` namespaces. See [docs/flow-state.md](flow-state.md) for session-isolated, shared real-time, derived, and batched updates.
 - **Two-way form binding (`bind` vs. `bind:live`)**:
   - **Buffered (`bind={input}`)**: default for standard forms. Syncs field values on `click` or `submit` with zero WebSocket traffic while typing.
   - **Live debounced (`bind:live={search}` / `bind:live:300={search}`)**: syncs automatically after typing pauses (default `150ms` debounce, or custom milliseconds), and syncs immediately on `change` for `<select>` and `bool` checkboxes (`<input type="checkbox" bind:live={onlyOpen} />`). Focused inputs preserve unsent edits and cursor position across in-flight server patches (`seq`/`ack` + `activeElement` guard).

@@ -1,0 +1,148 @@
+# Decentralized State Management (`pkg/flow`)
+
+`govex/flow` provides decentralized, zero-`<Provider>`, collision-free reactive state for GoVex components and Go backend services.
+
+Every bound flow handle cleanly separates **user data**, **built-in engine controls**, and **custom business actions** into dedicated namespaces:
+
+- **`Data`**: Fresh read-only snapshot of your state struct (e.g. `cart.Data.Items`, `cart.Data.Total`). Automatically refreshed at the start of every component render.
+- **`Ctrl`**: Built-in engine primitives (`Get()`, `Set(next)`, `Mutate(func(*S))`, `Reset()`, `Batch(func())`).
+- **`Actions`**: Optional custom methods (`DefineWithActions` / `DefineSharedWithActions`) so domain names like `Update` or `Reset` never collide with built-in engine methods.
+
+---
+
+## 1. Defining Session-Isolated Flows (`flow.Define`)
+
+By default, a flow is **session-isolated**: each connected browser tab has its own independent state vault stored on `*runtime.Context` (with deep cloning of `initial` slices, maps, pointers, and structs).
+
+```go
+package store
+
+import "github.com/newoxanamerym/GoVex/pkg/flow"
+
+type CartState struct {
+    Items []string
+    Total float64
+}
+
+var Cart = flow.Define("cart", CartState{})
+```
+
+Inside any `.gox` component, attach it with `flow <name> = <expr>`:
+
+```go
+mod ui
+
+import "my-app/core/store"
+
+export component CartBadge() {
+    flow cart = store.Cart
+
+    return (
+        <div>
+            <span>{len(cart.Data.Items)} item(s) - {cart.Data.Total}</span>
+            <button type="button" onClick={() => cart.Ctrl.Reset()}>Clear</button>
+        </div>
+    )
+}
+```
+
+Vex automatically compiles `flow cart = store.Cart` to `cart := store.Cart.Use(ctx)` and inserts `cart.Sync()` at the start of every `render` pass.
+
+---
+
+## 2. Custom Actions Without Collisions (`DefineWithActions`)
+
+When you define an actions struct, your methods live under `cart.Actions` cleanly isolated from `cart.Ctrl`:
+
+```go
+type CartActions struct {
+    Add    func(name string, price float64)
+    Update func(index int, name string)
+    Reset  func()
+}
+
+var Cart = flow.DefineWithActions("cart", CartState{}, func(ctrl flow.Controller[CartState]) CartActions {
+    return CartActions{
+        Add: func(name string, price float64) {
+            ctrl.Mutate(func(s *CartState) {
+                s.Items = append(s.Items, name)
+                s.Total += price
+            })
+        },
+        Update: func(index int, name string) {
+            ctrl.Mutate(func(s *CartState) {
+                if index >= 0 && index < len(s.Items) {
+                    s.Items[index] = name
+                }
+            })
+        },
+        Reset: func() {
+            ctrl.Reset()
+        },
+    }
+})
+```
+
+```go
+export component ProductCard(name string, price float64) {
+    flow cart = store.Cart
+
+    return (
+        <div>
+            <span>Total: {cart.Data.Total}</span>
+            <button type="button" onClick={() => cart.Actions.Add(name, price)}>Add</button>
+            <button type="button" onClick={() => cart.Actions.Update(0, name)}>Rename #1</button>
+            <button type="button" onClick={() => cart.Actions.Reset()}>Reset</button>
+        </div>
+    )
+}
+```
+
+---
+
+## 3. Shared Real-Time Multi-Tab Flows (`DefineShared`)
+
+Use `flow.DefineShared` (or `flow.DefineSharedWithActions`) when a flow should be shared in real time across all subscribed browser sessions (such as live chat, presence, or shared boards):
+
+```go
+var Activity = flow.DefineShared("activity", ActivityState{})
+```
+
+When any session updates `Activity`, `pkg/flow` marks every active subscribed session dirty so all open tabs re-render automatically. Subscriptions are cleaned up automatically when a tab WebSocket disconnects (`ctx.ReqCtx.Done()`).
+
+---
+
+## 4. Derived Flows (`flow.Derived`, `flow.Derived2`, `derived flow`)
+
+Compute read-only derived values from one (`flow.Derived`) or two (`flow.Derived2`) upstream flows (including chaining on another `DerivedFlow` or `ActionFlow`):
+
+```go
+var CartCount = flow.Derived(store.Cart, func(s CartState) int {
+    return len(s.Items)
+})
+```
+
+Bind a `DerivedFlow` directly in `.gox` with `derived flow`:
+
+```go
+export component NavCartSummary() {
+    derived flow count = store.CartCount
+
+    return <span>Items: {count}</span>
+}
+```
+
+`count` receives the computed value directly and stays up to date automatically at the start of every render (before local `derived` expressions run).
+
+---
+
+## 5. Batching Multiple Updates (`flow.Batch` / `Ctrl.Batch`)
+
+Group multiple state mutations into at most one WebSocket render patch:
+
+```go
+cart.Ctrl.Batch(func() {
+    cart.Actions.Add("Item A", 10)
+    cart.Actions.Add("Item B", 25)
+})
+```

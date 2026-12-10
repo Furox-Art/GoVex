@@ -1148,3 +1148,82 @@ export component App() {
 		t.Fatalf("expected invalid debounce compile error, got: %v", err)
 	}
 }
+
+func TestCompileFlowAndDerivedFlow(t *testing.T) {
+	opts := DefaultOptions()
+	opts.SourceFile = "App.gox"
+
+	src := `mod app
+
+import (
+	"fmt"
+	"govex/flow"
+)
+
+type Store struct {
+	Items []string
+	Total int
+}
+
+var cartDef = flow.Define("cart", Store{Total: 10})
+var countDef = flow.Derived(cartDef, func(s Store) int { return len(s.Items) })
+
+export component App() {
+	flow cart = cartDef
+	derived flow count = countDef
+	derived summary = fmt.Sprintf("%d items", count)
+
+	return (
+		<div>
+			<span>{summary} - {cart.Data.Total}</span>
+			<button type="button" onClick={() => cart.Ctrl.Mutate(func(s *Store) { s.Total += 5 })}>+5</button>
+		</div>
+	)
+}
+`
+	outBytes, err := CompileSource(src, opts)
+	if err != nil {
+		t.Fatalf("CompileSource failed: %v", err)
+	}
+	code := string(outBytes)
+
+	if _, parseErr := parser.ParseFile(token.NewFileSet(), "", code, 0); parseErr != nil {
+		t.Fatalf("compiled Go failed go/parser.ParseFile: %v\n%s", parseErr, code)
+	}
+
+	for _, want := range []string{
+		`"github.com/newoxanamerym/GoVex/pkg/flow"`,
+		`cart := (cartDef).Use(ctx)`,
+		`__flow_count := (countDef).Use(ctx)`,
+		`count := __flow_count.Data`,
+		`cart.Sync()`,
+		`__flow_count.Sync()`,
+		`count = __flow_count.Data`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("expected %q in compiled code:\n%s", want, code)
+		}
+	}
+
+	// Verify W033 lint catches stale mount-time read of a flow handle or derived flow
+	staleSrc := `mod app
+
+import "govex/flow"
+
+var numDef = flow.Define("n", 1)
+
+export component App() {
+	flow num = numDef
+	staleCopy := num.Data
+	return <div>{staleCopy}</div>
+}
+`
+	astFile, err := goxparser.Parse(staleSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := Lint(astFile, opts)
+	if !warnings.ContainsCode("W033") {
+		t.Fatalf("expected W033 lint warning for mount-time flow read, got: %+v", warnings)
+	}
+}
