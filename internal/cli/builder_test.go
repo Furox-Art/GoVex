@@ -455,3 +455,82 @@ export component App() {
 		t.Errorf("expected custom go.work preserved untouched, got:\n%s", string(gotWork))
 	}
 }
+
+func TestEmbeddedSDKFlowStandaloneBuild(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "core", "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module flowdemo\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte("map {\n\troot -> \"./core/App.gox\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core", "store", "cart.go"), []byte(`package store
+
+import "github.com/newoxanamerym/GoVex/pkg/flow"
+
+type CartState struct {
+	Items []string
+}
+
+type CartActions struct {
+	Add    func(item string)
+	Update func(item string)
+}
+
+var Cart = flow.DefineWithActions("cart", CartState{}, func(ctrl flow.Controller[CartState]) CartActions {
+	return CartActions{
+		Add: func(item string) {
+			ctrl.Mutate(func(s *CartState) { s.Items = append(s.Items, item) })
+		},
+		Update: func(item string) {
+			ctrl.Mutate(func(s *CartState) {
+				if len(s.Items) > 0 {
+					s.Items[0] = item
+				}
+			})
+		},
+	}
+})
+
+var CartCount = flow.Derived(Cart, func(s CartState) int {
+	return len(s.Items)
+})
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core", "App.gox"), []byte(`mod app
+
+import "flowdemo/core/store"
+
+export component App() {
+	flow cart = store.Cart
+	derived flow count = store.CartCount
+
+	return (
+		<main>
+			<span>Count: {count}</span>
+			<button type="button" onClick={() => cart.Actions.Add("item")}>Add</button>
+			<button type="button" onClick={() => cart.Ctrl.Reset()}>Reset</button>
+		</main>
+	)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := NewBuilder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.ForceEmbeddedSDK = true
+	outBin := filepath.Join(dir, "dist", "flowdemo")
+	if _, err := b.Build(outBin, false); err != nil {
+		t.Fatalf("standalone embedded SDK build with pkg/flow failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.WorkDir, "_sdk", "pkg", "flow", "flow.go")); err != nil {
+		t.Fatalf("expected extracted embedded SDK flow.go: %v", err)
+	}
+}

@@ -25,8 +25,10 @@ var (
 	reStateInferred   = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reDerivedTyped    = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
 	reDerivedInferred = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reDerivedFlow     = regexp.MustCompile(`^(\s*)derived\s+flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reFlowDecl        = regexp.MustCompile(`^(\s*)flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
 	reFromImport      = regexp.MustCompile(`^\s*from\s+"`)
-	reGoxStyleImp     = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server|router))"`)
+	reGoxStyleImp     = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server|router|flow))"`)
 	reJSTyped         = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
 	reJSUntyped       = regexp.MustCompile(`@js\(`)
 )
@@ -251,7 +253,21 @@ func buildShadowGo(goxText string) shadowDoc {
 			continue
 		}
 
-		// 8b. `derived name = expr` -> `name := expr`
+		// 8b. `derived flow name = expr` / `flow name = expr` and `derived name = expr`
+		if m := reDerivedFlow.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + m[3] + " := ("
+			origBeforeInit := line[:len(line)-len(m[4])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[4] + ").Use(nil).Data"
+			continue
+		}
+		if m := reFlowDecl.FindStringSubmatch(line); m != nil {
+			prefixBeforeInit := m[1] + m[3] + " := ("
+			origBeforeInit := line[:len(line)-len(m[4])]
+			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
+			out[i] = prefixBeforeInit + m[4] + ").Use(nil)"
+			continue
+		}
 		if m := reDerivedInferred.FindStringSubmatch(line); m != nil {
 			prefixBeforeInit := m[1] + m[3] + " := "
 			origBeforeInit := line[:len(line)-len(m[4])]

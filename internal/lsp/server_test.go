@@ -1029,3 +1029,68 @@ export component App() {
 		t.Fatalf("expected 0 diagnostics for valid accessible markup, got: %+v", cleanDiags)
 	}
 }
+
+func TestFlowShadowGoAndCompletions(t *testing.T) {
+	src := `mod app
+
+import "govex/flow"
+
+export component App() {
+	flow cart = store.Cart
+	derived flow count = store.CartCount
+	return <div>{cart.Data.Total} ({count})</div>
+}
+`
+	doc := buildShadowGo(src)
+	if strings.Count(doc.Code, "\n") != strings.Count(src, "\n") {
+		t.Fatalf("shadow Go line count changed")
+	}
+	if !strings.Contains(doc.Code, `"github.com/newoxanamerym/GoVex/pkg/flow"`) {
+		t.Errorf("expected govex/flow import rewrite in shadow Go:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, `cart := (store.Cart).Use(nil)`) {
+		t.Errorf("expected flow decl rewrite in shadow Go:\n%s", doc.Code)
+	}
+	if !strings.Contains(doc.Code, `count := (store.CartCount).Use(nil).Data`) {
+		t.Errorf("expected derived flow decl rewrite in shadow Go:\n%s", doc.Code)
+	}
+
+	srv := NewServer(strings.NewReader(""), io.Discard)
+	appPath := filepath.Join(t.TempDir(), "App.gox")
+	uri := pathToFileURI(appPath)
+	srv.docs[uri] = src
+
+	items := srv.complete(uri, 5, 1)
+	hasLabel := func(want string) bool {
+		for _, it := range items {
+			if it.Label == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasLabel("flow") || !hasLabel("derived flow") {
+		t.Errorf("expected flow and derived flow completions, got: %+v", items)
+	}
+
+	impSrc := `mod app
+
+import (
+	"govex/"
+)
+
+export component App() { return <div /> }
+`
+	srv.docs[uri] = impSrc
+	impItems := srv.complete(uri, 3, 2)
+	foundFlowImp := false
+	for _, it := range impItems {
+		if it.Label == "govex/flow" {
+			foundFlowImp = true
+			break
+		}
+	}
+	if !foundFlowImp {
+		t.Errorf("expected govex/flow completion inside Go import block, got: %+v", impItems)
+	}
+}
