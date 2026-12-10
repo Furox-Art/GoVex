@@ -14,7 +14,10 @@ export component Main() {
     return (
         <div style={theme.Shell}>
             <header style={theme.Header}>
-                <router.Link to="/" style={theme.Brand}>FlowCart</router.Link>
+                <router.Link to="/" style={theme.Brand}>
+                    <img src="/icon.png" alt="GoVex" style={theme.LogoImg} />
+                    <span>FlowCart</span>
+                </router.Link>
                 <nav style={theme.Nav}>
                     <router.Link to="/" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Catalog</router.Link>
                     <router.Link to="/cart" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>

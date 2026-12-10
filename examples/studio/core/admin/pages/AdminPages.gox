@@ -2,17 +2,17 @@ mod admin_pages
 
 import (
     "govex/router"
-    "govex/styles"
+    "studio/core/theme"
 )
 
 export component Dashboard(nav *router.Nav) {
     nav.SetTitle("Admin Dashboard")
 
     return (
-        <div style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
-            <h1>Admin Dashboard</h1>
+        <div style={theme.Card}>
+            <h1 style={theme.Title}>Admin Dashboard</h1>
             <p>Served from modular sub-router <code>core/admin/router.gox</code> (<code>mod __route__</code>), wrapped in <code>AdminShell</code> and protected by <code>auth.RequireAdmin</code>.</p>
-            <router.Link to="/admin/users">Manage users</router.Link>
+            <router.Link to="/admin/users" style={theme.Btn}>Manage users</router.Link>
         </div>
     )
 }
@@ -20,15 +20,13 @@ export component Dashboard(nav *router.Nav) {
 export component UserList(nav *router.Nav) {
     nav.SetTitle("Admin Users")
 
-    listStyle := styles.Col("10px")
-
     return (
-        <div style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
-            <h1>Users</h1>
-            <div style={listStyle}>
-                <router.Link to="/admin/users/1">User #1 (int param)</router.Link>
-                <router.Link to="/admin/users/42">User #42 (int param)</router.Link>
-                <router.Link to="/admin/users/not-a-number">Invalid ID (triggers 404)</router.Link>
+        <div style={theme.Card}>
+            <h1 style={theme.Title}>Users</h1>
+            <div style={theme.ListCol}>
+                <router.Link to="/admin/users/1" style={theme.RowItem}>User #1 (int param)</router.Link>
+                <router.Link to="/admin/users/42" style={theme.RowItem}>User #42 (int param)</router.Link>
+                <router.Link to="/admin/users/not-a-number" style={theme.RowItem}>Invalid ID (triggers 404)</router.Link>
             </div>
         </div>
     )
@@ -38,10 +36,10 @@ export component UserDetail(nav *router.Nav, id int) {
     nav.SetTitle("Admin User")
 
     return (
-        <div style={styles.Style{Padding: "24px", Radius: "12px", Bg: "rgba(255,255,255,.82)", Dark: &styles.Style{Bg: "rgba(31,38,32,.9)"}}}>
-            <h1>User #{id}</h1>
+        <div style={theme.Card}>
+            <h1 style={theme.Title}>User #{id}</h1>
             <p>Typed <code>id int</code> parameter parsed automatically by Vex.</p>
-            <router.Link to="/admin/users">Back to users</router.Link>
+            <router.Link to="/admin/users" style={theme.GhostBtn}>Back to users</router.Link>
         </div>
     )
 }

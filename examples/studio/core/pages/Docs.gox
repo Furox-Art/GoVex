@@ -2,28 +2,20 @@ mod pages
 
 import (
     "govex/router"
-    "govex/styles"
+    "studio/core/theme"
 )
 
 export component Docs(nav *router.Nav, path string) {
     nav.SetTitle("Docs: " + path)
 
-    boxStyle := styles.Style{
-        Padding: "28px",
-        Radius:  "12px",
-        Bg:      "rgba(255,255,255,.82)",
-        Dark:    &styles.Style{Bg: "rgba(31,38,32,.9)"},
-    }
-    linksStyle := styles.Style{Display: "flex", FlexWrap: "wrap", Gap: "12px", Margin: "14px 0 0"}
-
     return (
-        <section style={boxStyle}>
-            <h1>Documentation</h1>
+        <section style={theme.Card}>
+            <h1 style={theme.Title}>Documentation</h1>
             <p>Catch-all wildcard <code>/docs/&#123;path...&#125;</code> matched: <code>{path}</code></p>
-            <div style={linksStyle}>
-                <router.Link to="/docs/getting-started">Getting Started</router.Link>
-                <router.Link to="/docs/routing/radix-tree">Radix Tree Internals</router.Link>
-                <router.Link to="/docs/deployment/single-binary">Single Binary</router.Link>
+            <div style={theme.ActionsRow}>
+                <router.Link to="/docs/getting-started" style={theme.GhostBtn}>Getting Started</router.Link>
+                <router.Link to="/docs/routing/radix-tree" style={theme.GhostBtn}>Radix Tree Internals</router.Link>
+                <router.Link to="/docs/deployment/single-binary" style={theme.GhostBtn}>Single Binary</router.Link>
             </div>
         </section>
     )

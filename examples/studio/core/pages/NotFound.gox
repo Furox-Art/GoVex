@@ -2,25 +2,17 @@ mod pages
 
 import (
     "govex/router"
-    "govex/styles"
+    "studio/core/theme"
 )
 
 export component NotFound(nav *router.Nav) {
     nav.SetTitle("Page not found")
 
-    boxStyle := styles.Style{
-        Padding:   "36px",
-        Radius:    "12px",
-        Bg:        "rgba(255,255,255,.82)",
-        TextAlign: "center",
-        Dark:      &styles.Style{Bg: "rgba(31,38,32,.9)"},
-    }
-
     return (
-        <section style={boxStyle}>
+        <section style={theme.CenterCard}>
             <h1>404 - Page Not Found</h1>
             <p>No route matched <code>{nav.Path()}</code>.</p>
-            <router.Link to="/">Back home</router.Link>
+            <router.Link to="/" style={theme.GhostBtn}>Back home</router.Link>
         </section>
     )
 }

@@ -205,8 +205,14 @@ routes {
 		{
 			relPath: "public/favicon.svg",
 			content: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#171c18" />
-  <path d="M21 12.5A6 6 0 1 0 22 16h-5.5" fill="none" stroke="#8fb89a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <defs>
+    <linearGradient id="gv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00d4ff" />
+      <stop offset="100%" stop-color="#0057ff" />
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="#0b1120" />
+  <path d="M21 12.5A6 6 0 1 0 22 16h-5.5" fill="none" stroke="url(#gv)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
 `,
 		},
@@ -216,16 +222,17 @@ routes {
 
 import goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"
 
+// Official GoVex brand palette (cyan #00d4ff -> royal blue #0057ff + midnight navy #0b1120).
 // Keeping design tokens and reusable styles in a dedicated Go package keeps .gox components clean and readable.
 var (
 	Shell = goxstyles.Style{
 		MinHeight:  "100vh",
 		Margin:     "-8px",
 		Padding:    "0 0 40px",
-		Bg:         "#f6f7f9",
-		Color:      "#18201b",
+		Bg:         "#f3f7fc",
+		Color:      "#0f172a",
 		FontFamily: "system-ui, -apple-system, sans-serif",
-		Dark:       &goxstyles.Style{Bg: "#121714", Color: "#edf2ed"},
+		Dark:       &goxstyles.Style{Bg: "#0b1120", Color: "#ecf4ff"},
 	}
 	Header = goxstyles.Style{
 		Display:        "flex",
@@ -237,17 +244,17 @@ var (
 		MaxWidth:       "920px",
 		Margin:         "16px auto 0",
 		Padding:        "12px 18px",
-		Border:         "1px solid rgba(24,32,27,.1)",
+		Border:         "1px solid rgba(0,87,255,.12)",
 		Radius:         "12px",
 		Bg:             "#ffffff",
-		Dark:           &goxstyles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
+		Dark:           &goxstyles.Style{Border: "1px solid rgba(56,189,248,.16)", Bg: "#111b2e"},
 	}
 	Brand = goxstyles.Style{
 		FontWeight: "700",
 		FontSize:   "18px",
-		Color:      "#18201b",
+		Color:      "#0b1120",
 		Extra:      map[string]string{"text-decoration": "none"},
-		Dark:       &goxstyles.Style{Color: "#edf2ed"},
+		Dark:       &goxstyles.Style{Color: "#ecf4ff"},
 	}
 	Nav = goxstyles.Style{
 		Display:    "flex",
@@ -257,25 +264,27 @@ var (
 	Link = goxstyles.Style{
 		Padding:    "6px 12px",
 		Radius:     "8px",
-		Color:      "#355c40",
+		Color:      "#0369a1",
 		FontSize:   "14px",
 		FontWeight: "600",
 		Extra:      map[string]string{"text-decoration": "none"},
-		Dark:       &goxstyles.Style{Color: "#b8d4be"},
+		Hover:      &goxstyles.Style{Bg: "rgba(0,180,240,.1)"},
+		Dark:       &goxstyles.Style{Color: "#7dd3fc"},
 	}
 	ActiveLink = Link.Merge(goxstyles.Style{
-		Bg:    "#315a3b",
+		Bg:    "#0057ff",
 		Color: "#ffffff",
-		Dark:  &goxstyles.Style{Bg: "#4c8a5a", Color: "#ffffff"},
+		Hover: &goxstyles.Style{Bg: "#0044cc", Color: "#ffffff"},
+		Dark:  &goxstyles.Style{Bg: "#0284c7", Color: "#ffffff"},
 	})
 	ThemeBtn = goxstyles.Style{
 		Padding: "6px 10px",
-		Border:  "1px solid rgba(49,90,59,.24)",
+		Border:  "1px solid rgba(0,87,255,.24)",
 		Radius:  "8px",
 		Bg:      "transparent",
-		Color:   "#315a3b",
+		Color:   "#0057ff",
 		Cursor:  "pointer",
-		Dark:    &goxstyles.Style{Border: "1px solid rgba(255,255,255,.18)", Color: "#d4e3d7"},
+		Dark:    &goxstyles.Style{Border: "1px solid rgba(125,211,252,.26)", Color: "#7dd3fc"},
 	}
 	Main = goxstyles.Style{
 		Width:    "calc(100% - 32px)",
@@ -285,9 +294,9 @@ var (
 	Card = goxstyles.Style{
 		Padding: "28px",
 		Radius:  "12px",
-		Border:  "1px solid rgba(24,32,27,.1)",
+		Border:  "1px solid rgba(0,87,255,.1)",
 		Bg:      "#ffffff",
-		Dark:    &goxstyles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "#1b221e"},
+		Dark:    &goxstyles.Style{Border: "1px solid rgba(56,189,248,.16)", Bg: "#111b2e"},
 	}
 	CenterCard = Card.Merge(goxstyles.Style{
 		Padding:   "32px",
@@ -304,21 +313,24 @@ var (
 		Padding:    "8px 14px",
 		Radius:     "8px",
 		Border:     "0",
-		Bg:         "#315a3b",
+		Bg:         "#0057ff",
 		Color:      "#ffffff",
 		FontWeight: "600",
 		Cursor:     "pointer",
+		Hover:      &goxstyles.Style{Bg: "#0044cc"},
+		Dark:       &goxstyles.Style{Bg: "#0284c7", Hover: &goxstyles.Style{Bg: "#0ea5e9"}},
 	}
 	GhostBtn = goxstyles.Style{
 		Padding:    "8px 14px",
 		Radius:     "8px",
-		Border:     "1px solid rgba(49,90,59,.28)",
+		Border:     "1px solid rgba(0,87,255,.26)",
 		Bg:         "transparent",
-		Color:      "#315a3b",
+		Color:      "#0057ff",
 		FontWeight: "600",
 		Cursor:     "pointer",
 		Extra:      map[string]string{"text-decoration": "none"},
-		Dark:       &goxstyles.Style{Border: "1px solid rgba(255,255,255,.2)", Color: "#d4e3d7"},
+		Hover:      &goxstyles.Style{Bg: "rgba(0,180,240,.08)"},
+		Dark:       &goxstyles.Style{Border: "1px solid rgba(125,211,252,.28)", Color: "#7dd3fc"},
 	}
 )
 `,
@@ -481,12 +493,12 @@ body {
     margin: 0;
     padding: 2.5rem 1.25rem;
     font-family: system-ui, -apple-system, sans-serif;
-    background: #f6f7f9;
-    color: #18201b;
+    background: #f3f7fc;
+    color: #0f172a;
 }
 body.dark {
-    background: #121714;
-    color: #edf2ed;
+    background: #0b1120;
+    color: #ecf4ff;
 }
 .container {
     max-width: 680px;
@@ -494,13 +506,13 @@ body.dark {
 }
 .card {
     background: #ffffff;
-    border: 1px solid rgba(24, 32, 27, 0.1);
+    border: 1px solid rgba(0, 87, 255, 0.12);
     border-radius: 12px;
     padding: 1.75rem;
 }
 body.dark .card {
-    background: #1b221e;
-    border-color: rgba(255, 255, 255, 0.1);
+    background: #111b2e;
+    border-color: rgba(56, 189, 248, 0.18);
 }
 .subtitle {
     opacity: 0.78;
@@ -522,19 +534,19 @@ button {
     padding: 0.5rem 0.9rem;
     border-radius: 8px;
     border: none;
-    background: #315a3b;
+    background: #0057ff;
     color: #ffffff;
     font-weight: 600;
     cursor: pointer;
 }
 button.ghost {
     background: transparent;
-    color: #315a3b;
-    border: 1px solid rgba(49, 90, 59, 0.28);
+    color: #0057ff;
+    border: 1px solid rgba(0, 87, 255, 0.28);
 }
 body.dark button.ghost {
-    color: #d4e3d7;
-    border-color: rgba(255, 255, 255, 0.2);
+    color: #7dd3fc;
+    border-color: rgba(125, 211, 252, 0.28);
 }
 `,
 		},

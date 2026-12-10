@@ -2,94 +2,24 @@ mod ui
 
 import (
     "govex/router"
-    "govex/styles"
+    "studio/core/theme"
 )
 
 export component Navbar(shellClicks int) {
-    headerStyle := styles.Style{
-        Display:        "flex",
-        FlexWrap:       "wrap",
-        AlignItems:     "center",
-        JustifyContent: "space-between",
-        Gap:            "12px",
-        Width:          "calc(100% - 32px)",
-        MaxWidth:       "1040px",
-        Margin:         "14px auto 0",
-        Padding:        "12px 18px",
-        Border:         "1px solid rgba(255,255,255,.72)",
-        Radius:         "14px",
-        Bg:             "rgba(255,255,255,.78)",
-        Shadow:         "0 10px 30px rgba(48,62,48,.08)",
-        Extra:          map[string]string{"backdrop-filter": "blur(16px)", "box-sizing": "border-box"},
-        Dark:           &styles.Style{Border: "1px solid rgba(255,255,255,.12)", Bg: "rgba(31,38,32,.88)"},
-    }
-    brandStyle := styles.Style{
-        Display:        "inline-flex",
-        AlignItems:     "center",
-        Gap:            "10px",
-        FontFamily:     "Georgia, serif",
-        FontSize:       "19px",
-        FontWeight:     "700",
-        Color:          "#263126",
-        Extra:          map[string]string{"text-decoration": "none"},
-        Dark:           &styles.Style{Color: "#edf2ed"},
-    }
-    navStyle := styles.Style{
-        Display:    "flex",
-        FlexWrap:   "wrap",
-        AlignItems: "center",
-        Gap:        "8px",
-    }
-    linkStyle := styles.Style{
-        Padding:  "7px 12px",
-        Radius:   "8px",
-        Color:    "#4d7657",
-        FontSize: "13px",
-        FontWeight: "700",
-        Extra:    map[string]string{"text-decoration": "none"},
-        Hover:    &styles.Style{Bg: "rgba(49,90,59,.08)"},
-        Dark:     &styles.Style{Color: "#bdd4c1"},
-    }
-    activeLinkStyle := linkStyle.Merge(styles.Style{
-        Bg:    "#315a3b",
-        Color: "#ffffff",
-        Hover: &styles.Style{Bg: "#315a3b", Color: "#ffffff"},
-        Dark:  &styles.Style{Bg: "#4c8a5a", Color: "#ffffff"},
-    })
-    pillStyle := styles.Style{
-        Padding:  "5px 10px",
-        Radius:   "99px",
-        Bg:       "rgba(49,90,59,.1)",
-        Color:    "#315a3b",
-        FontSize: "12px",
-        FontWeight: "700",
-        Dark:     &styles.Style{Bg: "rgba(184,210,190,.12)", Color: "#cde0d0"},
-    }
-    themeStyle := styles.Style{
-        Display:        "grid",
-        AlignItems:     "center",
-        JustifyContent: "center",
-        Width:          "32px",
-        Height:         "32px",
-        Border:         "1px solid rgba(49,90,59,.2)",
-        Radius:         "50%",
-        Bg:             "transparent",
-        Color:          "#315a3b",
-        Cursor:         "pointer",
-        Dark:           &styles.Style{Border: "1px solid rgba(207,220,210,.2)", Color: "#cdd9cf"},
-    }
-
     return (
-        <header style={headerStyle}>
-            <router.Link to="/" style={brandStyle}>GoVex Studio</router.Link>
-            <nav style={navStyle}>
-                <router.Link to="/" style={linkStyle} activeStyle={activeLinkStyle}>Home</router.Link>
-                <router.Link to="/projects" style={linkStyle} activeStyle={activeLinkStyle}>Projects</router.Link>
-                <router.Link to="/docs/getting-started" style={linkStyle} activeStyle={activeLinkStyle}>Docs</router.Link>
-                <router.Link to="/about" style={linkStyle} activeStyle={activeLinkStyle}>About</router.Link>
-                <router.Link to="/admin" style={linkStyle} activeStyle={activeLinkStyle}>Admin</router.Link>
-                <span style={pillStyle}>Shell state: {shellClicks}</span>
-                <button style={themeStyle} type="button" title="Toggle theme" aria-label="Toggle theme" onClick={@js(document.body.classList.toggle("dark"))}>◐</button>
+        <header style={theme.Header}>
+            <router.Link to="/" style={theme.Brand}>
+                <img src="/icon.png" alt="GoVex" style={theme.LogoImg} />
+                <span>GoVex Studio</span>
+            </router.Link>
+            <nav style={theme.Nav}>
+                <router.Link to="/" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Home</router.Link>
+                <router.Link to="/projects" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Projects</router.Link>
+                <router.Link to="/docs/getting-started" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Docs</router.Link>
+                <router.Link to="/about" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>About</router.Link>
+                <router.Link to="/admin" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Admin</router.Link>
+                <span style={theme.Pill}>Shell state: {shellClicks}</span>
+                <button style={theme.ThemeBtn} type="button" title="Toggle theme" aria-label="Toggle theme" onClick={@js(document.body.classList.toggle("dark"))}>◐</button>
             </nav>
         </header>
     )

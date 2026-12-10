@@ -2,70 +2,34 @@ mod pages
 
 import (
     "govex/router"
-    "govex/styles"
+    "studio/core/theme"
 )
 
 export component Home(nav *router.Nav) {
-    cardStyle := styles.Style{
-        Padding: "28px",
-        Radius:  "12px",
-        Border:  "1px solid rgba(255,255,255,.72)",
-        Bg:      "rgba(255,255,255,.82)",
-        Shadow:  "0 14px 40px rgba(48,62,48,.08)",
-        Dark:    &styles.Style{Border: "1px solid rgba(255,255,255,.1)", Bg: "rgba(31,38,32,.9)"},
-    }
-    gridStyle := styles.AutoGrid("220px", "16px")
-    tileStyle := styles.Style{
-        Padding: "16px",
-        Radius:  "10px",
-        Bg:      "rgba(49,90,59,.06)",
-        Dark:    &styles.Style{Bg: "rgba(255,255,255,.05)"},
-    }
-    actionsStyle := styles.Style{Display: "flex", FlexWrap: "wrap", Gap: "10px", Margin: "20px 0 0"}
-    btnStyle := styles.Style{
-        Padding:        "10px 16px",
-        Radius:         "8px",
-        Bg:             "#315a3b",
-        Color:          "#ffffff",
-        FontWeight:     "700",
-        Border:         "0",
-        Cursor:         "pointer",
-        Extra:          map[string]string{"text-decoration": "none"},
-    }
-    ghostStyle := styles.Style{
-        Padding:        "10px 16px",
-        Radius:         "8px",
-        Border:         "1px solid rgba(49,90,59,.24)",
-        Color:          "#315a3b",
-        FontWeight:     "700",
-        Extra:          map[string]string{"text-decoration": "none"},
-        Dark:           &styles.Style{Border: "1px solid rgba(207,220,210,.22)", Color: "#cde0d0"},
-    }
-
     return (
-        <section style={cardStyle}>
-            <h1 style={styles.Style{Margin: "0 0 8px", FontFamily: "Georgia, serif", FontSize: "34px"}}>GoVex Studio</h1>
-            <p style={styles.Style{Margin: "0 0 20px", Color: "#5c675c", LineHeight: "1.6", Dark: &styles.Style{Color: "#aebbae"}}}>
+        <section style={theme.Card}>
+            <h1 style={theme.Title}>GoVex Studio</h1>
+            <p style={theme.Muted}>
                 Multi-page radix-tree routing, modular sub-routers, persistent layouts, and zero external Go dependencies. Current path: <code>{nav.Path()}</code>
             </p>
-            <div style={gridStyle}>
-                <div style={tileStyle}>
+            <div style={theme.Grid}>
+                <div style={theme.Tile}>
                     <strong>Explicit pkg/router</strong>
                     <p>Components declare <code>nav *router.Nav</code> explicitly and render <code>&lt;router.Link&gt;</code> &amp; <code>&lt;router.Outlet /&gt;</code>.</p>
                 </div>
-                <div style={tileStyle}>
+                <div style={theme.Tile}>
                     <strong>_app.gox manifest</strong>
                     <p>Defines HTML shell metadata, static assets (<code>/favicon.svg</code>), and top-level routes in one file.</p>
                 </div>
-                <div style={tileStyle}>
+                <div style={theme.Tile}>
                     <strong>Modular mod __route__</strong>
                     <p>Sub-routers like <code>/admin</code> live in their own feature folders and mount with guards and nested layouts.</p>
                 </div>
             </div>
-            <div style={actionsStyle}>
-                <router.Link to="/projects" style={btnStyle}>Browse Projects</router.Link>
-                <router.Link to="/docs/routing/radix-tree" style={ghostStyle}>Catch-all Docs</router.Link>
-                <button type="button" style={btnStyle} onClick={() => nav.Go("/projects/field-notes")}>Programmatic nav.Go</button>
+            <div style={theme.ActionsRow}>
+                <router.Link to="/projects" style={theme.Btn}>Browse Projects</router.Link>
+                <router.Link to="/docs/routing/radix-tree" style={theme.GhostBtn}>Catch-all Docs</router.Link>
+                <button type="button" style={theme.Btn} onClick={() => nav.Go("/projects/field-notes")}>Programmatic nav.Go</button>
             </div>
         </section>
     )
