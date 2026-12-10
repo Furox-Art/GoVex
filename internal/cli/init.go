@@ -232,7 +232,18 @@ var (
 		Bg:         "#f3f7fc",
 		Color:      "#0f172a",
 		FontFamily: "system-ui, -apple-system, sans-serif",
-		Dark:       &goxstyles.Style{Bg: "#0b1120", Color: "#ecf4ff"},
+		Extra: map[string]string{
+			"box-sizing":       "border-box",
+			"background-image": "radial-gradient(circle 260px at 10% 14%, rgba(0,212,255,.32) 0%, rgba(0,212,255,.16) 50%, transparent 74%), radial-gradient(circle 300px at 88% 78%, rgba(0,87,255,.22) 0%, rgba(0,87,255,.10) 50%, transparent 74%), radial-gradient(circle 180px at 84% 16%, rgba(56,189,248,.22) 0%, rgba(56,189,248,.09) 48%, transparent 72%)",
+		},
+		Dark: &goxstyles.Style{
+			Bg:    "#0b1120",
+			Color: "#ecf4ff",
+			Extra: map[string]string{
+				"box-sizing":       "border-box",
+				"background-image": "radial-gradient(circle 260px at 10% 14%, rgba(0,212,255,.26) 0%, rgba(0,212,255,.11) 50%, transparent 74%), radial-gradient(circle 300px at 88% 78%, rgba(0,87,255,.32) 0%, rgba(0,87,255,.14) 50%, transparent 74%), radial-gradient(circle 180px at 84% 16%, rgba(56,189,248,.18) 0%, rgba(56,189,248,.07) 48%, transparent 72%)",
+			},
+		},
 	}
 	Header = goxstyles.Style{
 		Display:        "flex",
