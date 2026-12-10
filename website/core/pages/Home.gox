@@ -1,0 +1,165 @@
+mod pages
+
+from "ui" use { LivePlayground }
+
+import (
+    "govex/router"
+    "website/core/theme"
+)
+
+export component Home(nav *router.Nav) {
+    nav.SetTitle("")
+
+    liveSnippet := "state count = 3\n" +
+        "state step = 1\n" +
+        "derived doubled = count * 2\n\n" +
+        "<input type=\"number\" bind:live={step} />\n" +
+        "<input bind={note} onKeyDown={(key string) => {\n" +
+        "    if key == \"Enter\" { addNote() }\n" +
+        "}} />\n" +
+        "<button type=\"button\" onClick={() => count += step}>\n" +
+        "    + Step\n" +
+        "</button>"
+
+    return (
+        <div>
+            <section style={theme.HeroSection}>
+                <div style={theme.HeroCenter}>
+                    <span style={theme.HeroBadge}>v0.1.17 · 100% Go Standard Library</span>
+                    <img src="/logo-light.png" alt="GoVex logo" style={theme.HeroLogoLight} />
+                    <img src="/logo-dark.png" alt="GoVex logo" style={theme.HeroLogoDark} />
+                    <h1 style={theme.HeroTitle}>Go-First Full-Stack Web UI, Compiled to One Binary</h1>
+                    <p style={theme.HeroSub}>
+                        Write single-file <code>.gox</code> components that compile cleanly to native Go.
+                        Real-time WebSocket DOM morphing, typed responsive styles, radix-tree routing, and zero Node.js.
+                    </p>
+                    <div style={theme.HeroActions}>
+                        <router.Link to="/docs" style={theme.PrimaryBtn}>Read the Docs</router.Link>
+                        <router.Link to="/examples" style={theme.SecondaryBtn}>Interactive Examples</router.Link>
+                        <a href="https://github.com/newoxanamerym/GoVex" target="_blank" rel="noopener noreferrer" style={theme.SecondaryBtn}>Star on GitHub</a>
+                    </div>
+                    <div style={theme.StatRow}>
+                        <span style={theme.StatPill}>0 Node.js / Bundlers</span>
+                        <span style={theme.StatPill}>0 External Go Dependencies</span>
+                        <span style={theme.StatPill}>1 Standalone Native Binary</span>
+                        <span style={theme.StatPill}>Built-in LSP + VS Code Ext</span>
+                    </div>
+                </div>
+            </section>
+
+            <section style={theme.SectionWrap}>
+                <div style={theme.SectionHeader}>
+                    <span style={theme.SectionEyebrow}>Try It Live</span>
+                    <h2 style={theme.SectionTitle}>Reactive Go on the Server, Instant Morphing in the Browser</h2>
+                    <p style={theme.SectionSub}>
+                        This widget is running right now over GoVex's built-in RFC 6455 WebSocket runtime using
+                        typed numeric <code>bind:live</code>, <code>derived</code>, and <code>onKeyDown</code>.
+                    </p>
+                </div>
+                <div style={theme.SplitGrid}>
+                    <LivePlayground />
+                    <section style={theme.CodeCard}>
+                        <div style={theme.CodeHeader}>
+                            <span>LivePlayground.gox</span>
+                            <span>Vex -> Go</span>
+                        </div>
+                        <pre style={theme.CodePre}>{liveSnippet}</pre>
+                    </section>
+                </div>
+            </section>
+
+            <section style={theme.SectionWrap}>
+                <div style={theme.SectionHeader}>
+                    <span style={theme.SectionEyebrow}>Architecture</span>
+                    <h2 style={theme.SectionTitle}>Everything You Need in One Pure-Go Toolchain</h2>
+                    <p style={theme.SectionSub}>
+                        From typed styling and routing to decentralized state and editor tooling, every package imports only the Go standard library.
+                    </p>
+                </div>
+                <div style={theme.FeatureGrid}>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>Compiler</span>
+                        <h3 style={theme.FeatureTitle}>Single-File .gox Components</h3>
+                        <p style={theme.FeatureBody}>
+                            Compile JSX-like markup with <code>{"@go(...)"}</code> control flow, scoped <code>{"@style(...)"}</code>, and explicit <code>{"@js(...)"}</code> boundaries directly to plain Go functions.
+                        </p>
+                    </article>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>govex/styles</span>
+                        <h3 style={theme.FeatureTitle}>Typed Responsive Design</h3>
+                        <p style={theme.FeatureBody}>
+                            Author <code>Sm</code>–<code>Xl</code> breakpoints, <code>Hover</code>, <code>Dark</code> mode, <code>AutoGrid</code>, <code>Position</code>, and <code>Keyframes</code> in Go structs compiled to deduplicated CSS.
+                        </p>
+                    </article>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>govex/router</span>
+                        <h3 style={theme.FeatureTitle}>Radix-Tree Multi-Page Router</h3>
+                        <p style={theme.FeatureBody}>
+                            Declarative <code>_app.gox</code> manifests, persistent layouts with <code>&lt;router.Outlet /&gt;</code>, typed params, modular <code>mod __route__</code> groups, and Go route guards.
+                        </p>
+                    </article>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>govex/flow</span>
+                        <h3 style={theme.FeatureTitle}>Decentralized State Vaults</h3>
+                        <p style={theme.FeatureBody}>
+                            Collision-free <code>Data / Ctrl / Actions</code> stores with per-session isolation, <code>derived flow</code>, batched updates, and real-time multi-tab <code>DefineShared</code>.
+                        </p>
+                    </article>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>pkg/server</span>
+                        <h3 style={theme.FeatureTitle}>Zero-Dep WebSocket &amp; SSR</h3>
+                        <p style={theme.FeatureBody}>
+                            Built-in RFC 6455 WebSockets, ETag &amp; gzipped SSR/client bundle (~4.5 KB), HTTP middleware hooks (<code>App.Use</code>), and jittered auto-reconnect.
+                        </p>
+                    </article>
+                    <article style={theme.FeatureCard}>
+                        <span style={theme.FeatureTag}>DX &amp; Tooling</span>
+                        <h3 style={theme.FeatureTitle}>Dev Overlay, Lint &amp; LSP</h3>
+                        <p style={theme.FeatureBody}>
+                            Hot reload with <code>govex dev</code>, accessibility &amp; stale-state checks (<code>govex check</code>, <code>W033</code>–<code>W038</code>), and a <code>gopls</code>-backed LSP + VS Code extension.
+                        </p>
+                    </article>
+                </div>
+            </section>
+
+            <section style={theme.SectionWrap}>
+                <div style={theme.Card}>
+                    <div style={theme.SectionHeader}>
+                        <span style={theme.SectionEyebrow}>Responsive Showcase</span>
+                        <h2 style={theme.SectionTitle}>Desktop, Tablet, and Mobile Dark Mode Out of the Box</h2>
+                        <p style={theme.SectionSub}>
+                            The same component tree adapts cleanly across viewports using typed Go structs and zero JavaScript CSS overhead.
+                        </p>
+                    </div>
+                    <img src="/responsive-devices.png" alt="GoVex responsive showcase across Desktop, Tablet, and Mobile dark mode" style={theme.ShowcaseImg} />
+                </div>
+            </section>
+
+            <section style={theme.SectionWrap}>
+                <div style={theme.Card}>
+                    <div style={theme.SectionHeader}>
+                        <span style={theme.SectionEyebrow}>Quick Start</span>
+                        <h2 style={theme.SectionTitle}>Start Shipping in Under a Minute</h2>
+                        <p style={theme.SectionSub}>
+                            Install the standalone <code>govex</code> CLI and scaffold a modular project with separated theme styles.
+                        </p>
+                    </div>
+                    <div style={theme.DemoStatRow}>
+                        <div style={theme.QuickStartRow}>
+                            <code style={theme.QuickStartCmd}>govex init my-app</code>
+                            <button type="button" style={theme.CopyBtn} onClick={@js(navigator.clipboard && navigator.clipboard.writeText("govex init my-app"))}>Copy</button>
+                        </div>
+                        <div style={theme.QuickStartRow}>
+                            <code style={theme.QuickStartCmd}>govex dev my-app</code>
+                            <button type="button" style={theme.CopyBtn} onClick={@js(navigator.clipboard && navigator.clipboard.writeText("govex dev my-app"))}>Copy</button>
+                        </div>
+                        <div style={theme.QuickStartRow}>
+                            <code style={theme.QuickStartCmd}>govex build my-app -o dist/app</code>
+                            <button type="button" style={theme.CopyBtn} onClick={@js(navigator.clipboard && navigator.clipboard.writeText("govex build my-app -o dist/app"))}>Copy</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    )
+}

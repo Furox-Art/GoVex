@@ -1,0 +1,45 @@
+mod layouts
+
+import (
+    "govex/router"
+    "website/core/theme"
+)
+
+export component Main() {
+    return (
+        <div style={theme.Shell}>
+            <header style={theme.Header}>
+                <router.Link to="/" style={theme.Brand}>
+                    <img src="/icon.png" alt="GoVex" style={theme.LogoIcon} />
+                    <span>GoVex</span>
+                </router.Link>
+                <nav style={theme.Nav}>
+                    <router.Link to="/" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Home</router.Link>
+                    <router.Link to="/docs" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Docs</router.Link>
+                    <router.Link to="/examples" style={theme.NavLink} activeStyle={theme.ActiveNavLink}>Examples</router.Link>
+                    <a href="https://github.com/newoxanamerym/GoVex" target="_blank" rel="noopener noreferrer" style={theme.ExtLink}>GitHub</a>
+                    <button
+                        type="button"
+                        style={theme.ThemeBtn}
+                        aria-label="Toggle dark mode"
+                        title="Toggle dark mode"
+                        onClick={@js(document.body.classList.toggle("dark"))}
+                    >
+                        ◐
+                    </button>
+                </nav>
+            </header>
+            <main style={theme.Main}>
+                <router.Outlet />
+            </main>
+            <footer style={theme.Footer}>
+                <span>Built 100% with <strong>GoVex</strong> (zero Node.js, zero external runtime dependencies).</span>
+                <div style={theme.FooterLinks}>
+                    <a href="https://github.com/newoxanamerym/GoVex" target="_blank" rel="noopener noreferrer" style={theme.FooterLink}>Repository</a>
+                    <a href="https://github.com/newoxanamerym/GoVex/discussions" target="_blank" rel="noopener noreferrer" style={theme.FooterLink}>Discussions</a>
+                    <a href="https://github.com/newoxanamerym/GoVex/blob/master/LICENSE" target="_blank" rel="noopener noreferrer" style={theme.FooterLink}>MIT License</a>
+                </div>
+            </footer>
+        </div>
+    )
+}

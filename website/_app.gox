@@ -1,0 +1,34 @@
+mod __app__
+
+from "layouts" use { Main }
+from "pages"   use { Home, Docs, Examples, NotFound }
+
+app {
+    lang          = "en"
+    title         = "GoVex - Go-First Full-Stack Web UI Framework"
+    titleTemplate = "%s | GoVex"
+    src           = "./core"
+    static        = "./public"
+    transitions   = "fade"
+
+    head (
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="icon" type="image/png" href="/icon.png" />
+        <meta name="description" content="Experimental Go-first full-stack web UI framework. Single-file .gox components, typed responsive styles, radix-tree routing, and WebSockets with zero Node.js." />
+        <meta name="theme-color" content="#0b1120" />
+        <meta property="og:title" content="GoVex - Go-First Full-Stack Web UI Framework" />
+        <meta property="og:description" content="Compile single-file .gox components into a standalone Go binary with zero external runtime dependencies." />
+        <meta property="og:image" content="/logo-dark.png" />
+    )
+}
+
+routes {
+    layout Main
+
+    "/"             -> Home
+    "/docs"         => "/docs/getting-started"
+    "/docs/{slug}"  -> Docs
+    "/examples"     -> Examples
+    _               -> NotFound
+}

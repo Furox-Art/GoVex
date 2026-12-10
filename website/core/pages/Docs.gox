@@ -1,0 +1,68 @@
+mod pages
+
+import (
+    "govex/router"
+    "website/core/theme"
+)
+
+type docGuide struct {
+    Slug  string
+    Title string
+    Summary string
+}
+
+export component Docs(nav *router.Nav, slug string) {
+    activeSlug := slug
+    if activeSlug == "" {
+        activeSlug = "getting-started"
+    }
+    nav.SetTitle("Docs: " + activeSlug)
+
+    guides := []docGuide{
+        {Slug: "getting-started", Title: "Getting Started", Summary: "Installation, CLI commands, project layout, and VS Code setup."},
+        {Slug: "syntax-and-imports", Title: "Syntax and Imports", Summary: ".gox structure, _mod.gox, @go/@js/@style boundaries, and diagnostics."},
+        {Slug: "flow-state", Title: "Decentralized State Management", Summary: "govex/flow Data / Ctrl / Actions, session vaults, DefineShared, and Batch."},
+        {Slug: "routing", Title: "Routing and Multi-Page Apps", Summary: "_app.gox, radix-tree routes, persistent layouts, guards, and static assets."},
+        {Slug: "styling-and-responsive", Title: "Styling and Responsive Design", Summary: "govex/styles breakpoints, Dark mode, container queries, and Keyframes."},
+        {Slug: "testing-components", Title: "Testing Components & Routes", Summary: "In-memory MountTestComponent and MountTestRouter harnesses."},
+        {Slug: "architecture", Title: "Architecture", Summary: "Compiler pipeline, embedded SDK, WebSocket runtime, and LSP design."},
+    }
+
+    return (
+        <section style={theme.Card}>
+            <span style={theme.SectionEyebrow}>Documentation</span>
+            <h1 style={theme.SectionTitle}>GoVex Guides</h1>
+            <p style={theme.SectionSub}>
+                Current topic: <code>{activeSlug}</code>. Full in-app stdlib Markdown rendering for <code>docs/*.md</code> is open for contributors in Issue #69!
+            </p>
+            <div style={theme.Notice}>
+                Want to help render all guides directly inside this page with zero external Go dependencies?
+                Pick up <a href="https://github.com/newoxanamerym/GoVex/issues/69" target="_blank" rel="noopener noreferrer" style={theme.FooterLink}>Issue #69 on GitHub</a>.
+            </div>
+            <div style={theme.SectionWrap}>
+                <div style={theme.FeatureGrid}>
+                    @go(for _, g := range guides {
+                        <article style={theme.DocRow}>
+                            <div>
+                                <h2 style={theme.FeatureTitle}>{g.Title}</h2>
+                                <p style={theme.FeatureBody}>{g.Summary}</p>
+                            </div>
+                            <a
+                                href={"https://github.com/newoxanamerym/GoVex/blob/master/docs/" + g.Slug + ".md"}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={theme.SmallBtn}
+                            >
+                                View Markdown
+                            </a>
+                        </article>
+                    })
+                </div>
+            </div>
+            <div style={theme.HeroActions}>
+                <router.Link to="/" style={theme.SecondaryBtn}>Back to Home</router.Link>
+                <router.Link to="/examples" style={theme.PrimaryBtn}>Explore Examples</router.Link>
+            </div>
+        </section>
+    )
+}
