@@ -7,8 +7,8 @@ import goxstyles "github.com/newoxanamerym/GoVex/pkg/styles"
 var (
 	Shell = goxstyles.Style{
 		MinHeight:  "100vh",
-		Margin:     "-8px",
-		Padding:    "0 0 40px",
+		Margin:     "0",
+		Padding:    "14px 0 40px",
 		Bg:         "#f3f7fc",
 		Color:      "#0f172a",
 		FontFamily: "system-ui, -apple-system, sans-serif",
@@ -34,7 +34,7 @@ var (
 		Gap:            "12px",
 		Width:          "calc(100% - 32px)",
 		MaxWidth:       "1040px",
-		Margin:         "14px auto 0",
+		Margin:         "0 auto",
 		Padding:        "12px 18px",
 		Border:         "1px solid rgba(0,87,255,.12)",
 		Radius:         "14px",

@@ -55,7 +55,7 @@ func TestSSRAndClientJS(t *testing.T) {
 		t.Fatalf("GET / status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "<span>GoX:42</span>") || !strings.Contains(body, `/_gox/client.js`) {
+	if !strings.Contains(body, "<span>GoX:42</span>") || !strings.Contains(body, `/_gox/client.js`) || !strings.Contains(body, "html,body{margin:0;padding:0}") {
 		t.Fatalf("unexpected SSR HTML: %s", body)
 	}
 	if strings.Contains(body, `data-gox-dev="1"`) {

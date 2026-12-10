@@ -33,7 +33,7 @@ export component App() {
     }
 
     pageStyle := styles.Style{
-        MinHeight: "100vh", Width: "calc(100% + 16px)", Margin: "-8px", Padding: "0 0 8px",
+        MinHeight: "100vh", Width: "100%", Margin: "0", Padding: "0 0 8px",
         Bg: "#edf1eb", Color: "#263126", FontFamily: "'Trebuchet MS', sans-serif",
         Extra: map[string]string{"scroll-behavior": "smooth", "overflow-x": "hidden", "box-sizing": "border-box", "background-image": "radial-gradient(circle at 12% 12%, rgba(246,196,115,.38), transparent 26%), radial-gradient(circle at 88% 70%, rgba(91,124,255,.14), transparent 30%)"},
         Dark: &styles.Style{Bg: "#171c18", Color: "#edf2ed"},

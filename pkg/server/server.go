@@ -54,6 +54,7 @@ type App struct {
 
 const (
 	defaultMaxSessions     = 4096
+	defaultBaseCSS         = "html,body{margin:0;padding:0}"
 	fadeViewTransitionCSS  = `::view-transition-old(root){animation:gox-vt-fade-out 150ms cubic-bezier(.4,0,1,1) both}
 ::view-transition-new(root){animation:gox-vt-fade-in 210ms cubic-bezier(.22,1,.36,1) both}
 @keyframes gox-vt-fade-out{from{opacity:1}to{opacity:0}}
@@ -321,15 +322,14 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	status := ctx.CurrentStatus()
 
 	transitionMode := normalizeTransitionMode(a.Transitions)
-	css := a.Styles
+	css := defaultBaseCSS
 	if a.Router != nil {
 		if vtCSS := viewTransitionCSS(transitionMode); vtCSS != "" {
-			if css != "" {
-				css = vtCSS + "\n" + css
-			} else {
-				css = vtCSS
-			}
+			css += "\n" + vtCSS
 		}
+	}
+	if a.Styles != "" {
+		css += "\n" + a.Styles
 	}
 	if styled, ok := comp.(goxrt.StyledComponent); ok {
 		if compCSS := styled.Styles(); compCSS != "" {
