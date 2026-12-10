@@ -1,8 +1,16 @@
-# GoVex
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/media/logo-light.png" />
+    <img alt="GoVex logo" src="docs/media/logo-light.png" width="380" />
+  </picture>
+</p>
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue)
-![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8)
-![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue" />
+  <img alt="Go 1.22+" src="https://img.shields.io/badge/go-1.22%2B-00ADD8" />
+  <img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-orange" />
+</p>
 
 GoVex is an experimental, Go-first full-stack web UI framework powered by **Vex**, a custom `.gox` (_Go XML / Go Markup eXtension_) to `.go` compiler. It compiles single-file Go components into a standalone native binary with **zero Node.js**, **zero external runtime dependencies**, and **zero bundler**.
 

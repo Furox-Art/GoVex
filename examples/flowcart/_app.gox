@@ -9,7 +9,7 @@ app {
     titleTemplate = "%s | FlowCart"
     src           = "./core"
     static        = "./public"
-    transitions   = "fade"
+    transitions   = "slide"
 
     head (
         <link rel="icon" href="/favicon.svg" />
