@@ -2,7 +2,7 @@
   "name": "govex-lang",
   "displayName": "GoVex",
   "description": "Syntax highlighting, LSP diagnostics, completion, and file icons for GoVex (.gox), _app.gox, and _mod.gox files",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "publisher": "newoxanamerym",
   "icon": "icons/gox-extension-256.png",
   "engines": {

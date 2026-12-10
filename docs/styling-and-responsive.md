@@ -11,6 +11,9 @@ GoVex provides four styling mechanisms, led by `govex/styles` — a typed, pure-
 3. **External stylesheets (`from "css" use "app.css"`)**: Load `.css` files declared via `_mod.gox` aliases.
 4. **Standard HTML `class="..."`**: Use any external or utility CSS class names normally.
 
+> [!TIP]
+> **Modularize styles as apps grow:** Keeping large `styles.Style{...}` definitions or long CSS blocks inside every `.gox` component quickly hurts readability. Prefer placing shared design tokens and `styles.Style` definitions in a dedicated Go package (`core/theme/styles.go`, as scaffolded by `govex init`) or importing external stylesheets via `from "css" use "app.css"`. See [Sharing Styles Across Components](#sharing-styles-across-gox-components-via-a-go-package) below.
+
 ---
 
 ## Responsive by Design (`govex/styles`)

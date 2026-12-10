@@ -25,6 +25,7 @@ _Multi-page SPA routing in [`examples/studio`](examples/studio): persistent layo
   - `@style(...)` / `from "css" use "..."`: Scoped or global native CSS injected automatically.
 - **Responsive by Design (`govex/styles`)**: Flutter-inspired typed Go structs supporting `Sm`, `Md`, `Lg`, `Xl` breakpoints, `Hover`, `Focus`, `Active`, `Dark`, `@container` queries, and layout helpers (`AutoGrid`, `Stack`, `Fluid`), compiled into deduplicated native CSS with **zero JavaScript overhead**.
 - **Built-in Multi-Page Routing (`_app.gox` & `govex/router`)**: Zero-dependency stdlib radix-tree router with persistent layouts (`<router.Outlet />`), typed dynamic params (`{id}`, `{path...}`), modular `mod __route__` sub-routers, native Go route guards, custom `<head>` tags, and embedded static assets.
+- **Decentralized State Management (`govex/flow`)**: Type-safe global/session state with collision-free `Data / Ctrl / Actions` namespaces, session-isolated memory vaults, opt-in real-time `DefineShared` multi-tab sync, `derived flow`, and automatic render `Batch`.
 - **Built-in IDE & Dev Tooling**: Hot-reload proxy (`govex dev`) with a browser error overlay, plus a built-in LSP backed by `gopls` and a VS Code extension (`govex_ext.vsix`).
 
 ### Why not `templ` + `htmx`?
@@ -92,6 +93,9 @@ export component App() {
     )
 }
 ```
+
+> [!TIP]
+> **Keep `.gox` components clean by modularizing styles:** Inline `styles.Style{...}` structs work well for small single-file snippets, but real projects should extract styles into a dedicated Go theme package (`core/theme/styles.go`) or external CSS files (`core/styles/*.css` via `from "css" use "app.css"`). `govex init` sets up `core/theme/styles.go` automatically so your `.gox` files focus purely on logic and markup. See [`examples/flowcart`](examples/flowcart) and [Sharing Styles Across Components](docs/styling-and-responsive.md#sharing-styles-across-gox-components-via-a-go-package).
 
 ---
 
@@ -181,6 +185,7 @@ go run ./cmd/govex build examples/hello -o dist/hello
 | [`examples/hello`](examples/hello)                             | Minimal app in this repository. Start here.                                                                                                                   |
 | [`examples/landing`](examples/landing)                         | A mini showcase site: sticky navigation, filterable project grid, contact form, responsive layout and dark mode.                                              |
 | [`examples/studio`](examples/studio)                           | Multi-page app with `_app.gox`, persistent layouts, `{id}` / `{path...}` params, `mod __route__` sub-routers, Go guards, static assets, and dark mode.        |
+| [`examples/flowcart`](examples/flowcart)                       | Modular architecture showcase: separated `core/theme/styles.go`, `pkg/flow` (`Data / Ctrl / Actions`, `DefineShared`, `derived flow`, `Batch`), `bind:live`, `onChange`, and `_app.gox` fade transitions. |
 | [GoXDemo (TaskFlow)](https://github.com/newoxanamerym/GoXDemo) | A complete CRUD app: modal forms with `bind=`, `state` and `derived`, a Go service layer, multi-file components, dark mode, and a delete confirmation dialog. |
 
 ### Live Reload & Full CRUD Demo (TaskFlow)
@@ -229,6 +234,7 @@ Components are exported with `export component`, imported with `from "<module>" 
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | [Getting Started](docs/getting-started.md)                      | Installation, CLI commands, project layout, and VS Code setup                             |
 | [Syntax and Imports](docs/syntax-and-imports.md)                | `.gox` structure, `_mod.gox`, `@go`/`@js`/`@style`, reactivity, diagnostics               |
+| [Decentralized State Management](docs/flow-state.md)           | `govex/flow`: `Data / Ctrl / Actions`, session vaults, `DefineShared`, `derived flow`, `Batch` |
 | [Routing and Multi-Page Apps](docs/routing.md)                  | `_app.gox`, radix-tree routes, persistent layouts, `mod __route__`, guards, static assets |
 | [Styling and Responsive Design](docs/styling-and-responsive.md) | `govex/styles`, breakpoints, states, container queries, zero-JS CSS pipeline              |
 | [Testing Components](docs/testing-components.md)                | In-memory component testing harness, bound inputs, handlers, and `@js` stubs              |
@@ -244,14 +250,16 @@ GoVex is **early-stage and experimental**. APIs and syntax may evolve based on r
 
 - Single-file `.gox` components compiled to Go, with a standalone binary from `govex build`
 - `govex dev`: hot reload and a browser error overlay
-- Reactivity with `state` and `derived`, and two-way form binding with `bind=`
+- Reactivity with `state` and `derived`, buffered `bind={...}`, live debounced `bind:live={...}`, and `onInput` / `onChange` events
+- Project scaffolding via `govex init [dir]` with modular `core/theme/styles.go` layout
+- Decentralized state management (`pkg/flow`, `flow` and `derived flow`) with `Data / Ctrl / Actions`, session vaults, and real-time `DefineShared` fan-out
 - `@go`, `@js` and `@style` boundaries
 - `govex/styles`: typed styles with breakpoints, `Hover`/`Focus`/`Dark` states and layout helpers
-- Multi-file apps through `_mod.gox`, with ordinary Go packages as services
-- Compiler diagnostics, for example a warning when a style reads reactive state only at mount time (use `derived` instead)
+- Multi-file apps through `_mod.gox`, with ordinary Go packages as services and theme modules
+- Compiler diagnostics, including `W033` stale derived warnings and `W034`-`W036` accessibility lint checks
 - [In-memory component tests](docs/testing-components.md) for rendered HTML, styles, bound inputs, and handlers
 - LSP and a VS Code extension
-- Multi-page SPA/SSR routing (`_app.gox`, `govex/router`) with persistent layouts, dynamic params, `mod __route__` sub-routers, Go route guards, `<head>` config, and static assets
+- Multi-page SPA/SSR routing (`_app.gox`, `govex/router`) with persistent layouts, page transitions (`none`, `fade`, `slide`), dynamic params, `mod __route__` sub-routers, Go route guards, `<head>` config, static assets, `data-gox-state` connection tracking, and jittered WebSocket reconnects
 
 ### Not covered yet (help wanted)
 
@@ -280,7 +288,7 @@ A huge thank you to everyone who has contributed code, tests, bug fixes, documen
 ### Community & Core Contributors
 
 - [@FranklinNexus](https://github.com/FranklinNexus): `govex check` command and CLI subcommand test suite ([#39](https://github.com/newoxanamerym/GoVex/pull/39), [#40](https://github.com/newoxanamerym/GoVex/pull/40))
-- [@mrigankad](https://github.com/mrigankad): `MountTestRouter` in-memory router testing harness and routing test guide ([#41](https://github.com/newoxanamerym/GoVex/pull/41))
+- [@mrigankad](https://github.com/mrigankad): `MountTestRouter` in-memory router testing harness, routing test guide, `data-gox-state` connection status, and reconnect jitter ([#41](https://github.com/newoxanamerym/GoVex/pull/41), [#49](https://github.com/newoxanamerym/GoVex/pull/49))
 - [@suirindo](https://github.com/suirindo): in-memory component testing harness (`MountTestComponent`) ([#27](https://github.com/newoxanamerym/GoVex/pull/27))
 - [@risoweb](https://github.com/risoweb): `internal/diag` unit test suite ([#31](https://github.com/newoxanamerym/GoVex/pull/31))
 - [@friedman-max](https://github.com/friedman-max): portable generated Go module versions ([#18](https://github.com/newoxanamerym/GoVex/pull/18))
